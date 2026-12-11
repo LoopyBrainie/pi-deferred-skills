@@ -178,11 +178,21 @@ function inverseDocumentFrequency(index: SearchIndex, token: string): number {
  */
 export function containsPhrase(haystack: string, phrase: string): boolean {
 	if (!phrase || !haystack) return false;
-	if (/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/.test(phrase)) {
+	if (CJK_PATTERN.test(phrase)) {
 		return haystack.includes(phrase);
 	}
-	const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(haystack);
+
+	let from = 0;
+	for (;;) {
+		const index = haystack.indexOf(phrase, from);
+		if (index === -1) return false;
+		const before = index > 0 ? (haystack[index - 1] ?? "") : "";
+		const after = haystack[index + phrase.length] ?? "";
+		const startsClean = before === "" || !/[a-z0-9]/.test(before);
+		const endsClean = after === "" || !/[a-z0-9]/.test(after);
+		if (startsClean && endsClean) return true;
+		from = index + 1;
+	}
 }
 
 /**

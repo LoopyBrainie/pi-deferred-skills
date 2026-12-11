@@ -441,6 +441,13 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 5. 检索命中率指标（无计数器实现）。
 6. epoch 边界矩阵（pin 变更、压缩、会话切换）的自动化测试——行为已实现，尚无覆盖。
 
+> **诊断环境的坑**：本机 pi-lens 的 TypeScript 语言服务器是 `vtsls`（全局 `~/.pi-lens/config.json` 里的 `lsp.serverOverrides.typescript.command = ["vtsls","--stdio"]`）。它是 **push-only** provider（`advertised=false`），所以：
+>
+> - **有问题的文件**能确认（诊断被推送出来）；
+> - **干净的文件永远拿不到 “clean” 判定**，会一直报 `inconclusive / timed out`，加长等待预算也没用。
+>
+> 因此类型检查的权威依据是 `bunx tsc --noEmit`（退出码 0），而不是 pi-lens 的 “0 files confirmed clean”。另外默认等待预算偏短，查 LSP 结果时应显式给 `waitMs`（如 30000）。
+
 ---
 
 ## 10. 评审修正记录

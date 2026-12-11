@@ -28,11 +28,20 @@ function processIsAlive(pid: number): boolean {
 	}
 }
 
+/** The lock marker is plain text (`pid:token`), not a JSON store. */
+function formatLockInfo(info: LockInfo): string {
+	return `${info.pid}:${info.token}`;
+}
+
 function readLockInfo(lockPath: string): LockInfo | undefined {
 	try {
-		const parsed = JSON.parse(readFileSync(lockPath, "utf-8")) as Partial<LockInfo>;
-		if (typeof parsed.pid !== "number" || typeof parsed.token !== "string") return undefined;
-		return { pid: parsed.pid, token: parsed.token };
+		const raw = readFileSync(lockPath, "utf-8").trim();
+		const separator = raw.indexOf(":");
+		if (separator === -1) return undefined;
+		const pid = Number(raw.slice(0, separator));
+		const token = raw.slice(separator + 1);
+		if (!Number.isInteger(pid) || token.length === 0) return undefined;
+		return { pid, token };
 	} catch {
 		return undefined;
 	}
@@ -69,7 +78,7 @@ export async function withFileLock<T>(
 		try {
 			const handle = openSync(lockPath, "wx");
 			try {
-				writeFileSync(handle, JSON.stringify(mine));
+				writeFileSync(handle, formatLockInfo(mine));
 			} finally {
 				closeSync(handle);
 			}

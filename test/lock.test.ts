@@ -47,7 +47,7 @@ describe("withFileLock", () => {
 
 	it("recovers a lock left behind by a process that no longer exists", async () => {
 		const lockPath = tempLockPath();
-		writeFileSync(lockPath, JSON.stringify({ pid: deadPid(), token: "stale" }));
+		writeFileSync(lockPath, `${deadPid()}:stale`);
 		const result = await withFileLock(lockPath, () => "recovered");
 		expect(result).toBe("recovered");
 		expect(existsSync(lockPath)).toBe(false);
@@ -57,11 +57,11 @@ describe("withFileLock", () => {
 		const lockPath = tempLockPath();
 		await withFileLock(lockPath, () => {
 			// A successor replaces the lock while we still hold it.
-			writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token: "successor" }));
+			writeFileSync(lockPath, `${process.pid}:successor`);
 		});
 		// Our release must not have removed the successor's lock.
 		expect(existsSync(lockPath)).toBe(true);
-		expect(JSON.parse(readFileSync(lockPath, "utf-8")).token).toBe("successor");
+		expect(readFileSync(lockPath, "utf-8")).toContain("successor");
 	});
 
 	it("does not treat a slow but live holder as stale", async () => {
