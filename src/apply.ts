@@ -17,8 +17,13 @@ export interface ApplyInput {
 	forceSystemPrompt?: string;
 	/** The pre-rendered merged catalog, when the takeover mode is available. */
 	takeoverSection?: string;
-	/** True when this extension wrote `sections.skills` itself in an earlier run. */
-	ownsSkillsSection?: boolean;
+	/**
+	 * The exact content this extension last wrote to `sections.skills`.
+	 *
+	 * Only content that still matches it may be replaced or removed: a boolean
+	 * flag would not survive another extension overwriting the same key.
+	 */
+	lastWrittenSkillsSection?: string;
 }
 
 export interface ApplyResult {
@@ -48,7 +53,8 @@ function clearOwnSections(
 		delete sections[DEFERRED_SECTION];
 		removed.push(DEFERRED_SECTION);
 	}
-	if (input.ownsSkillsSection && "skills" in sections) {
+	const ours = input.lastWrittenSkillsSection;
+	if (ours !== undefined && sections.skills === ours) {
 		delete sections.skills;
 		removed.push("skills");
 	}
@@ -60,14 +66,12 @@ function clearOwnSections(
  * Returns the merged section, or `undefined` when the caller has to fall back
  * to the separate section. Every refusal explains itself.
  */
-function tryTakeover(
-	input: ApplyInput,
-	warnings: string[],
-): string | undefined {
+function tryTakeover(input: ApplyInput, warnings: string[]): string | undefined {
 	if (input.config.renderMode !== "takeover") return undefined;
 
-	const mayWriteSkillsSection =
-		input.ownsSkillsSection === true || input.existingSections.skills === undefined;
+	const existing = input.existingSections.skills;
+	const ours = input.lastWrittenSkillsSection;
+	const mayWriteSkillsSection = existing === undefined || existing === ours;
 	if (!mayWriteSkillsSection) {
 		warnings.push(
 			"another extension already set the skills section; the merged catalog was skipped",
@@ -152,7 +156,8 @@ export function applyCatalog(input: ApplyInput): ApplyResult {
 		deferred,
 		buildNotice("separate", fileReadTool),
 	);
-	if (input.ownsSkillsSection) {
+	const ours = input.lastWrittenSkillsSection;
+	if (ours !== undefined && sections.skills === ours) {
 		delete sections.skills;
 		removed.push("skills");
 	}

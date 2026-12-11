@@ -130,6 +130,10 @@ Usage data and pins live in `~/.pi/agent/pi-skills-defer/data.json`. Both files
 are written atomically. They sit in your agent directory rather than inside
 the installed package, so updating the package never touches them.
 
+Two pi sessions can run at the same time. Each session keeps the changes it
+has not written yet, and merges them into the freshest copy of the file before
+writing, so usage counts add up instead of overwriting each other.
+
 ### Render modes
 
 - `separate` (default) — pi renders the default tier natively; the deferred

@@ -110,8 +110,8 @@ async function runBeforeAgentStart(
 function readStore(harnessValue: Harness) {
 	const dataPath = join(harnessValue.agentDir, "pi-skills-defer", "data.json");
 	return JSON.parse(readFileSync(dataPath, "utf-8")) as {
-		usage: Record<string, { useCount: number }>;
-		pins: Record<string, string>;
+		usage: Record<string, { useCount: number; lastUsedAtMs: number; firstSeenAtMs: number }>;
+		pins: Record<string, { tier: string | null; updatedAtMs: number }>;
 	};
 }
 
@@ -197,8 +197,11 @@ describe("e2e: before_agent_start splits the catalog", () => {
 		expect(skillsSection).toContain("<name>alpha</name>");
 		expect(skillsSection).toContain("<name>beta</name>");
 		expect(skillsSection).toContain("<name>gamma</name>");
-		// the deferred entries carry no description
-		expect(skillsSection).not.toContain("<description>Description of beta</description>");
+		// the default entry keeps its description
+		expect(skillsSection).toContain("Extract text and tables from PDF files.");
+		// the deferred entries carry none
+		expect(skillsSection).not.toContain("Convert spreadsheets between CSV and other formats.");
+		expect(skillsSection).not.toContain("Run database migrations against a local database.");
 		// and the native list is left alone: the merged block replaces it
 		expect(result.systemPromptOptions.skills.map((skill) => skill.name)).toEqual([
 			"alpha",
@@ -224,6 +227,7 @@ describe("e2e: the search tool finds a deferred skill", () => {
 		);
 		const text = (result?.content?.[0] as { text?: string } | undefined)?.text ?? "";
 		expect(text).toContain("beta");
+		expect(text).toContain("Convert spreadsheets between CSV and other formats.");
 		expect(text).toContain("/skills/beta/SKILL.md");
 	});
 
@@ -282,7 +286,49 @@ describe("e2e: reading a skill file is recorded as usage", () => {
 		await emitRead(value, "/skills/beta/SKILL.md", true);
 		await value.runner.emit({ type: "agent_settled", aborted: false } as never);
 
-		// the skill was seen, but never used
+		// the skill was seen, but never used: neither the counter nor the
+		// timestamp moved, so it is not promoted and it is still protected
+		const usage = readStore(value).usage.beta;
+		expect(usage?.useCount).toBe(0);
+		expect(usage?.lastUsedAtMs).toBe(0);
+	});
+
+	it("counts an explicit /skill invocation as a use", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		await value.runner.emitBeforeAgentStart(
+			{
+				messageType: "user",
+				prompt:
+					'<skill name="beta" location="/skills/beta/SKILL.md">\nDo the thing.\n</skill>',
+				images: undefined,
+			},
+			{
+				cwd: projectRoot,
+				skills: value.skills,
+				selectedTools: ["read", "bash"],
+				hiddenTools: [],
+				sections: {},
+			},
+		);
+		await value.runner.emit({ type: "agent_settled", aborted: false } as never);
+
+		expect(readStore(value).usage.beta?.useCount).toBe(1);
+	});
+
+	it("does not count a prompt that mentions a skill without expanding it", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		await value.runner.emitBeforeAgentStart(
+			{ messageType: "user", prompt: "please use /skill:beta", images: undefined },
+			{
+				cwd: projectRoot,
+				skills: value.skills,
+				selectedTools: ["read", "bash"],
+				hiddenTools: [],
+				sections: {},
+			},
+		);
+		await value.runner.emit({ type: "agent_settled", aborted: false } as never);
+
 		expect(readStore(value).usage.beta?.useCount).toBe(0);
 	});
 });

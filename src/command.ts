@@ -20,7 +20,7 @@ const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
 function describeSkill(skill: SkillInfo, current: Classification, store: StoreData): string {
 	const tier = current.tierByName.get(skill.name) ?? "default";
 	const score = current.scores.get(skill.name) ?? 0;
-	const pin = store.pins[skill.name] ?? "auto";
+	const pin = store.pins[skill.name]?.tier ?? "auto";
 	return `${skill.name} — ${tier} · score ${score.toFixed(2)} · pin ${pin}`;
 }
 

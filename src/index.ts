@@ -8,10 +8,10 @@ import { completeSkillsCommand, handleSkillsCommand } from "./command.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "./config.ts";
 import { buildNotice, resolveFileReadTool } from "./render.ts";
 import { type SearchIndex, type SkillSearchEntry, buildSearchIndex, searchSkills } from "./search.ts";
-import { emptyStore, markSeen, mergeStores, readStore, recordUse, writeStore } from "./store.ts";
+import { emptyStore, markSeen, applyDelta, emptyDelta, readStore, recordUse, setPin as setPinEntry, writeStore } from "./store.ts";
 import { detectSkillUsage } from "./tracker.ts";
 import { extractTriggers } from "./triggers.ts";
-import type { SkillInfo, StoreData, Tier } from "./types.ts";
+import type { PinEntry, SkillInfo, StoreData, Tier } from "./types.ts";
 
 const DATA_DIR_NAME = "pi-skills-defer";
 const SKILLS_COMMAND = "skills";
@@ -39,10 +39,9 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	let skills: SkillInfo[] = [];
 	let fingerprint = "";
 	let epochDirty = true;
-	let storeDirty = false;
-	let pendingUses: string[] = [];
+	let delta = emptyDelta();
 	let searchIndex: SearchIndex | undefined;
-	let ownsSkillsSection = false;
+	let lastWrittenSkillsSection: string | undefined;
 	const warned = new Set<string>();
 
 	function warnOnce(message: string): void {
@@ -53,34 +52,53 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		console.error(`[pi-skills-defer] ${message}`);
 	}
 
+	/** Note that a skill was seen, without counting a use. */
+	function noteSeen(name: string, nowMs: number): void {
+		if (store.usage[name]) return;
+		store = markSeen(store, name, nowMs);
+		const existing = delta.usage.get(name);
+		delta.usage.set(name, {
+			useCount: existing?.useCount ?? 0,
+			lastUsedAtMs: existing?.lastUsedAtMs ?? 0,
+			firstSeenAtMs: existing?.firstSeenAtMs ?? nowMs,
+		});
+	}
+
+	/** Note one use of a skill. */
+	function noteUse(name: string, nowMs: number): void {
+		store = recordUse(store, name, nowMs);
+		const existing = delta.usage.get(name);
+		delta.usage.set(name, {
+			useCount: (existing?.useCount ?? 0) + 1,
+			lastUsedAtMs: nowMs,
+			firstSeenAtMs:
+				existing?.firstSeenAtMs ?? store.usage[name]?.firstSeenAtMs ?? nowMs,
+		});
+	}
+
 	function markSeenSkills(list: SkillInfo[]): void {
 		const now = Date.now();
 		for (const skill of list) {
 			if (skill.disableModelInvocation) continue;
-			if (store.usage[skill.name]) continue;
-			store = markSeen(store, skill.name, now);
-			storeDirty = true;
+			noteSeen(skill.name, now);
 		}
 	}
 
 	/**
 	 * Persist usage and pins.
 	 *
-	 * The file is re-read first and merged, so a second pi session that wrote
-	 * the same file while this session was running does not lose its history.
+	 * The file is re-read first and this session's *pending changes* are
+	 * applied to it, so a second pi session that wrote the same file while this
+	 * session was running does not lose its history, and this session does not
+	 * lose the other's.
 	 */
 	function flushStore(): void {
-		if (!storeDirty && pendingUses.length === 0) return;
-		const now = Date.now();
-		for (const name of pendingUses) {
-			store = recordUse(store, name, now);
-		}
-		pendingUses = [];
+		if (delta.usage.size === 0 && delta.pins.size === 0) return;
 		try {
-			const merged = mergeStores(readStore(dataPath), store);
+			const merged = applyDelta(readStore(dataPath), delta);
 			store = merged;
 			writeStore(dataPath, merged);
-			storeDirty = false;
+			delta = emptyDelta();
 		} catch (error) {
 			warnOnce(
 				`could not persist the usage store: ${error instanceof Error ? error.message : String(error)}`,
@@ -91,7 +109,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	function classificationFor(list: SkillInfo[]): Classification {
 		const currentFingerprint = skillSetFingerprint(list);
 		if (classification && currentFingerprint === fingerprint) return classification;
-		markSeenSkills(list);
+		if (config.enabled) markSeenSkills(list);
 		classification = classify(list, store, config, Date.now());
 		fingerprint = currentFingerprint;
 		epochDirty = false;
@@ -123,17 +141,12 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	}
 
 	function setPin(name: string, tier: Tier | undefined): void {
-		const pins = { ...store.pins };
-		if (tier) {
-			pins[name] = tier;
-		} else {
-			delete pins[name];
-		}
-		store = { version: 1, usage: store.usage, pins };
-		storeDirty = true;
+		const now = Date.now();
+		store = setPinEntry(store, name, tier ?? null, now);
+		const entry: PinEntry = { tier: tier ?? null, updatedAtMs: now };
+		delta.pins.set(name, entry);
 		epochDirty = true;
 		classification = undefined;
-		ownsSkillsSection = false;
 		flushStore();
 	}
 
@@ -167,10 +180,9 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		skills = [];
 		fingerprint = "";
 		epochDirty = true;
-		storeDirty = false;
-		pendingUses = [];
+		delta = emptyDelta();
 		searchIndex = undefined;
-		ownsSkillsSection = false;
+		lastWrittenSkillsSection = undefined;
 	});
 
 	pi.on("session_compact", async () => {
@@ -202,7 +214,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		if (event.messageType === "user") {
 			const block = parseSkillBlock(event.prompt);
 			if (block && current.some((skill) => skill.name === block.name)) {
-				pendingUses.push(block.name);
+				noteUse(block.name, Date.now());
 			}
 		}
 
@@ -228,7 +240,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 			existingSections: options.sections,
 			forceSystemPrompt: options.forceSystemPrompt,
 			takeoverSection,
-			ownsSkillsSection,
+			lastWrittenSkillsSection,
 		});
 
 		for (const warning of applied.warnings) warnOnce(warning);
@@ -243,15 +255,16 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		for (const [key, value] of Object.entries(applied.sections)) {
 			if (options.sections[key] !== value) options.sections[key] = value;
 		}
-		if (applied.wroteSkillsSection) ownsSkillsSection = true;
+		if (applied.wroteSkillsSection) lastWrittenSkillsSection = applied.sections.skills;
 	});
 
 	pi.on("tool_result", async (event) => {
 		// `tool_result` carries the arguments and only fires for calls that
 		// actually ran. A read that failed did not load the skill.
 		if (event.isError) return;
+		const now = Date.now();
 		for (const name of detectSkillUsage(skills, event.toolName, event.input)) {
-			pendingUses.push(name);
+			noteUse(name, now);
 		}
 	});
 

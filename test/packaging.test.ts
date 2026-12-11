@@ -19,7 +19,7 @@ function packInto(directory: string): string {
 }
 
 describe("packaging", () => {
-	it("ships the files pi needs and nothing else", () => {
+	it("ships exactly the files pi needs and nothing else", () => {
 		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
 		const tarball = packInto(directory);
 
@@ -28,14 +28,24 @@ describe("packaging", () => {
 			.filter(Boolean)
 			.sort();
 
-		expect(listing).toContain("package/package.json");
-		expect(listing).toContain("package/README.md");
-		expect(listing).toContain("package/CHANGELOG.md");
-		expect(listing).toContain("package/src/index.ts");
-		expect(listing).toContain("package/src/takeover.ts");
-		// tests and local build output must not ship
-		expect(listing.some((entry) => entry.startsWith("package/test/"))).toBe(false);
-		expect(listing.some((entry) => entry.startsWith("package/node_modules/"))).toBe(false);
+		expect(listing).toEqual([
+			"package/CHANGELOG.md",
+			"package/LICENSE",
+			"package/README.md",
+			"package/package.json",
+			"package/src/apply.ts",
+			"package/src/catalog.ts",
+			"package/src/command.ts",
+			"package/src/config.ts",
+			"package/src/index.ts",
+			"package/src/render.ts",
+			"package/src/search.ts",
+			"package/src/store.ts",
+			"package/src/takeover.ts",
+			"package/src/tracker.ts",
+			"package/src/triggers.ts",
+			"package/src/types.ts",
+		]);
 	}, 60_000);
 
 	it("declares the pi manifest and the host packages as peers", () => {
@@ -61,7 +71,9 @@ describe("packaging", () => {
 		expect(existsSync(join(packageDirectory, "src", "index.ts"))).toBe(true);
 
 		const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-agent-"));
-		const loaded = await discoverAndLoadExtensions([packageDirectory], projectRoot, agentDir);
+		// the working directory is the unpacked package, not the project, so
+		// the package cannot borrow the project's own dependency resolution
+		const loaded = await discoverAndLoadExtensions([packageDirectory], packageDirectory, agentDir);
 		expect(loaded.errors).toEqual([]);
 		expect(loaded.extensions.length).toBe(1);
 	}, 60_000);

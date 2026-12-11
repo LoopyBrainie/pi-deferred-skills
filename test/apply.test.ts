@@ -25,7 +25,7 @@ function apply(overrides: {
 	hiddenTools?: string[];
 	existingSections?: Record<string, string>;
 	forceSystemPrompt?: string;
-	ownsSkillsSection?: boolean;
+	lastWrittenSkillsSection?: string;
 	takeoverSection?: string;
 } = {}) {
 	const config: Config = { ...DEFAULT_CONFIG, defaultSkillCount: 1, ...overrides.config };
@@ -38,7 +38,7 @@ function apply(overrides: {
 		config,
 		existingSections: overrides.existingSections ?? {},
 		forceSystemPrompt: overrides.forceSystemPrompt,
-		ownsSkillsSection: overrides.ownsSkillsSection,
+		lastWrittenSkillsSection: overrides.lastWrittenSkillsSection,
 		takeoverSection: overrides.takeoverSection,
 	});
 }
@@ -122,14 +122,28 @@ describe("applyCatalog", () => {
 
 	it("recognises its own skills section and replaces it", () => {
 		const merged = mergedCatalog();
+		const own = "<skills>our own earlier block</skills>";
 		const result = apply({
 			config: { renderMode: "takeover" },
 			takeoverSection: merged,
-			existingSections: { skills: "<skills>our own earlier block</skills>" },
-			ownsSkillsSection: true,
+			existingSections: { skills: own },
+			lastWrittenSkillsSection: own,
 		});
 		expect(result.sections.skills).toBe(merged);
 		expect(result.warnings).toHaveLength(0);
+	});
+
+	it("does not touch a foreign skills section even after writing one earlier", () => {
+		const merged = mergedCatalog();
+		const foreign = "<skills>another extension's block</skills>";
+		const result = apply({
+			config: { renderMode: "takeover" },
+			takeoverSection: merged,
+			existingSections: { skills: foreign },
+			lastWrittenSkillsSection: "<skills>our own earlier block</skills>",
+		});
+		expect(result.sections.skills).toBe(foreign);
+		expect(result.warnings).toHaveLength(1);
 	});
 
 	it("falls back to the separate section when the merged catalog is unavailable", () => {

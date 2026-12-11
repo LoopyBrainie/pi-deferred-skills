@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	applyDelta,
 	decayedScore,
+	emptyDelta,
 	emptyStore,
+	markSeen,
 	protectionBoost,
 	readStore,
 	recordUse,
 	scoreOf,
+	setPin,
 	writeStore,
 } from "../src/store.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
@@ -45,12 +49,28 @@ describe("readStore", () => {
 			JSON.stringify({
 				version: 1,
 				usage: { alpha: { useCount: 2, lastUsedAtMs: 10, firstSeenAtMs: 5 } },
-				pins: { beta: "deferred" },
+				pins: { beta: { tier: "deferred", updatedAtMs: 7 } },
 			}),
 		);
 		const store = readStore(path);
 		expect(store.usage.alpha?.useCount).toBe(2);
-		expect(store.pins.beta).toBe("deferred");
+		expect(store.pins.beta?.tier).toBe("deferred");
+		expect(store.pins.beta?.updatedAtMs).toBe(7);
+	});
+
+	it("keeps a pin tombstone", () => {
+		const dir = tempDir();
+		const path = join(dir, "data.json");
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 1,
+				usage: {},
+				pins: { beta: { tier: null, updatedAtMs: 9 } },
+			}),
+		);
+		const store = readStore(path);
+		expect(store.pins.beta?.tier).toBeNull();
 	});
 
 	it("drops malformed usage entries instead of failing", () => {
@@ -58,7 +78,11 @@ describe("readStore", () => {
 		const path = join(dir, "data.json");
 		writeFileSync(
 			path,
-			JSON.stringify({ version: 1, usage: { alpha: { useCount: "x" } }, pins: { beta: "nope" } }),
+			JSON.stringify({
+				version: 1,
+				usage: { alpha: { useCount: "x" } },
+				pins: { beta: { tier: "nope", updatedAtMs: 1 } },
+			}),
 		);
 		const store = readStore(path);
 		expect(store.usage.alpha).toBeUndefined();
@@ -83,9 +107,9 @@ describe("writeStore", () => {
 		const path = join(dir, "data.json");
 		writeStore(path, emptyStore());
 		const next = emptyStore();
-		next.pins.gamma = "default";
+		next.pins.gamma = { tier: "default", updatedAtMs: 0 };
 		writeStore(path, next);
-		expect(readStore(path).pins.gamma).toBe("default");
+		expect(readStore(path).pins.gamma?.tier).toBe("default");
 	});
 });
 
@@ -149,6 +173,85 @@ describe("protectionBoost", () => {
 	it("does not protect a skill that was already used", () => {
 		const entry = { useCount: 1, lastUsedAtMs: 0, firstSeenAtMs: 0 };
 		expect(protectionBoost(entry, 1 * day, 7)).toBe(0);
+	});
+});
+
+describe("markSeen", () => {
+	it("records a first sighting without counting a use", () => {
+		const updated = markSeen(emptyStore(), "alpha", 1_000);
+		expect(updated.usage.alpha).toEqual({ useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: 1_000 });
+	});
+
+	it("keeps an existing record untouched", () => {
+		const store = emptyStore();
+		store.usage.alpha = { useCount: 3, lastUsedAtMs: 10, firstSeenAtMs: 5 };
+		expect(markSeen(store, "alpha", 1_000)).toBe(store);
+	});
+});
+
+describe("applyDelta", () => {
+	it("adds concurrent increments instead of overwriting them", () => {
+		// two sessions both read useCount = 5
+		const onDisk = emptyStore();
+		onDisk.usage.alpha = { useCount: 5, lastUsedAtMs: 100, firstSeenAtMs: 1 };
+
+		// session A records one use and flushes
+		const deltaA = emptyDelta();
+		deltaA.usage.set("alpha", { useCount: 1, lastUsedAtMs: 200, firstSeenAtMs: 1 });
+		const afterA = applyDelta(onDisk, deltaA);
+		expect(afterA.usage.alpha?.useCount).toBe(6);
+
+		// session B records one use and flushes against the file A just wrote
+		const deltaB = emptyDelta();
+		deltaB.usage.set("alpha", { useCount: 1, lastUsedAtMs: 300, firstSeenAtMs: 1 });
+		const afterB = applyDelta(afterA, deltaB);
+		expect(afterB.usage.alpha?.useCount).toBe(7);
+	});
+
+	it("keeps the newest timestamp and the earliest first sighting", () => {
+		const onDisk = emptyStore();
+		onDisk.usage.alpha = { useCount: 2, lastUsedAtMs: 900, firstSeenAtMs: 50 };
+
+		const delta = emptyDelta();
+		delta.usage.set("alpha", { useCount: 1, lastUsedAtMs: 100, firstSeenAtMs: 10 });
+		const merged = applyDelta(onDisk, delta);
+
+		expect(merged.usage.alpha?.useCount).toBe(3);
+		expect(merged.usage.alpha?.lastUsedAtMs).toBe(900);
+		expect(merged.usage.alpha?.firstSeenAtMs).toBe(10);
+	});
+
+	it("resolves pins by timestamp", () => {
+		const onDisk = emptyStore();
+		onDisk.pins.alpha = { tier: "default", updatedAtMs: 100 };
+
+		const newer = emptyDelta();
+		newer.pins.set("alpha", { tier: "deferred", updatedAtMs: 200 });
+		expect(applyDelta(onDisk, newer).pins.alpha?.tier).toBe("deferred");
+
+		const older = emptyDelta();
+		older.pins.set("alpha", { tier: "default", updatedAtMs: 50 });
+		expect(applyDelta(onDisk, older).pins.alpha?.tier).toBe("default");
+	});
+
+	it("does not resurrect a pin that a newer session removed", () => {
+		const onDisk = emptyStore();
+		onDisk.pins.alpha = { tier: null, updatedAtMs: 200 };
+
+		const stale = emptyDelta();
+		stale.pins.set("alpha", { tier: "default", updatedAtMs: 100 });
+		const merged = applyDelta(onDisk, stale);
+
+		expect(merged.pins.alpha?.tier).toBeNull();
+	});
+
+	it("writes a tombstone when a pin is cleared", () => {
+		const store = setPin(emptyStore(), "alpha", "default", 100);
+		expect(store.pins.alpha?.tier).toBe("default");
+
+		const cleared = setPin(store, "alpha", null, 200);
+		expect(cleared.pins.alpha?.tier).toBeNull();
+		expect(cleared.pins.alpha?.updatedAtMs).toBe(200);
 	});
 });
 

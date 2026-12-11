@@ -20,11 +20,23 @@ export interface UsageEntry {
 	firstSeenAtMs: number;
 }
 
+/**
+ * A pin, with the time it was set.
+ *
+ * `tier: null` is a tombstone: the skill was explicitly unpinned at that time.
+ * Keeping the timestamp lets two concurrent sessions merge pins without an
+ * older session resurrecting a pin that a newer one removed.
+ */
+export interface PinEntry {
+	tier: Tier | null;
+	updatedAtMs: number;
+}
+
 /** Cross-session state, persisted as `data.json`. */
 export interface StoreData {
 	version: 1;
 	usage: Record<string, UsageEntry>;
-	pins: Record<string, Tier>;
+	pins: Record<string, PinEntry>;
 }
 
 /** User configuration, persisted as `config.json`. Every field is optional on disk. */

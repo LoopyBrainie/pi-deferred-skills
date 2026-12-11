@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { classify } from "../src/catalog.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { emptyStore } from "../src/store.ts";
-import type { SkillInfo, StoreData } from "../src/types.ts";
+import type { SkillInfo, StoreData, Tier } from "../src/types.ts";
 
 const day = 24 * 60 * 60 * 1_000;
 
@@ -17,10 +17,12 @@ function skill(name: string, extra: Partial<SkillInfo> = {}): SkillInfo {
 	};
 }
 
-function storeWith(usage: StoreData["usage"], pins: StoreData["pins"] = {}): StoreData {
+function storeWith(usage: StoreData["usage"], pins: Record<string, Tier> = {}): StoreData {
 	const store = emptyStore();
 	store.usage = usage;
-	store.pins = pins;
+	for (const [name, tier] of Object.entries(pins)) {
+		store.pins[name] = { tier, updatedAtMs: 0 };
+	}
 	return store;
 }
 

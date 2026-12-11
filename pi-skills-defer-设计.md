@@ -326,9 +326,21 @@ TUI（`ctx.hasUI`）：
 {
   "version": 1,
   "usage": { "pdf-tools": { "useCount": 3, "lastUsedAtMs": 1733900000000, "firstSeenAtMs": 1733000000000 } },
-  "pins": { "pdf-tools": "default", "legacy-x": "deferred" }
+  "pins": { "pdf-tools": { "tier": "default", "updatedAtMs": 1733900000000 } }
 }
 ```
+
+`pins` 的值带时间戳；`"tier": null` 是**墓碑**（显式取消 pin）。两个字段都是为**并发合并**服务的（见下）。
+
+**并发写入**：会话内只记录**待提交的增量**（使用次数 +1、`firstSeenAt` 时间戳、pin 变更），刷盘时：
+
+1. 重新读盘（拿到别的会话刚写的最新状态）；
+2. 把增量**应用**上去：使用次数**相加**（不是取最大值——两个会话各记一次，结果必须是 +2）、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧；
+3. 原子写回。
+
+pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑，所以旧会话的滞后 pin 不会把新会话取消掉的 pin 复活。
+
+> 若在“写盘成功”与“清空增量”之间进程崩溃，该次增量可能被重复计入一次（窗口极小）。要彻底消除需要事务日志或 CAS，本版本不做。
 
 `config.json`（全部字段可选，缺省用内置默认值）：
 ```json
@@ -414,7 +426,7 @@ TUI（`ctx.hasUI`）：
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、打包测试。测试 **133 项全绿**，`tsc --noEmit` 无错误。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、打包测试。测试 **144 项全绿**，`tsc --noEmit` 无错误。
 
 模块清单：`types` / `config` / `store` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 
@@ -434,15 +446,17 @@ TUI（`ctx.hasUI`）：
 
 | # | 评审发现 | 处理 |
 |---|---|---|
-| 1 | `flushStore()` 在 `storeDirty` 为假时直接返回，导致**已记录的使用次数不落盘**（首次刷盘后失效） | 刷盘条件改为“有待写入的使用记录或 store 有变化”；新增“预置 store + 连续两次使用”的端到端回归测试 |
-| 2 | `changed` 错误地同时门控**技能过滤**与 section 写入 | 两者解耦：技能过滤永远按 `deferredNames` 执行，section 写入才按字节差异判定；新增“section 字节不变但仍需过滤”的测试 |
+| 1 | `flushStore()` 在 `storeDirty` 为假时直接返回，导致**已记录的使用次数不落盘**（首次刷盘后失效） | 刷盘条件改为“有待提交的增量”；新增“预置 store + 连续两次使用”的端到端回归测试 |
+| 2 | `changed` 错误地同时门控**技能过滤**与 section 写入 | 两者解耦：技能过滤永远按 `deferredNames` 执行，section 写入才按字节差异判定；新增 `sectionsChanged` 与 `wroteSkillsSection`；新增“section 字节不变但仍需过滤”的测试 |
 | 3 | 引导语固定写“use the read tool”，与 `bash` / `indirect` 模式矛盾 | `buildNotice(mode, reader)` 按实际读取工具生成措辞；新增三种模式的断言 |
-| 4 | 失败的 read 也会计入使用；`/skill:不存在` 会写入虚假条目 | `tool_result` 先判 `isError`；显式点名改用 pi 导出的 `parseSkillBlock`，不存在的技能不会产生块 |
-| 5 | `enabled: false` 时工具与命令仍然生效 | 配置在工厂函数里提前读取；关闭时**不注册** `skills_search` 工具，命令的写操作被拒绝 |
-| 6 | takeover 渲染未捕获 pi 渲染器的异常 | `renderTakeoverSection` 捕获异常返回 `undefined`；并把整个 takeover 模块改为**惰性加载**，使 pi 渲染器导出的变化不会影响 separate 模式 |
-| 7 | 并发会话会互相覆盖 store | 写盘前重新读盘并合并（计数取大、`firstSeenAtMs` 取小、pin 以本地为准） |
+| 4 | 失败的 read 也会计入使用；`/skill:不存在` 会写入虚假条目 | `tool_result` 先判 `isError`（并断言 `lastUsedAtMs` 未动）；显式点名改用 pi 导出的 `parseSkillBlock`，不存在的技能不会产生块 |
+| 5 | `enabled: false` 时工具与命令仍然生效 | 配置在工厂函数里提前读取；关闭时**不注册** `skills_search` 工具，命令的写操作被拒绝，且不再产生“首次见到”的副作用 |
+| 6 | takeover 渲染未捕获 pi 渲染器的异常 | `renderTakeoverSection` 捕获异常返回 `undefined`；`import()` 本身也在 `try` 内；整个 takeover 模块**惰性加载**，使 pi 渲染器导出的变化不会影响 separate 模式 |
+| 7 | 并发会话会互相覆盖 store | 改为**增量合并**：刷盘前重读最新状态并应用本会话的增量，使用次数相加、时间戳取极值、pin 按时间戳后写覆盖（取消写墓碑）；新增“两会话交错”单元测试 |
 | 8 | 触发词子串匹配：`go` 会命中 `goal` | ASCII 短语按词边界匹配，CJK 按子串；新增回归测试 |
 | 9 | 评分不是 BM25（缺长度归一化，`averageLength` 闲置） | 词项饱和改用 BM25 的 tf 分量（含长度归一化 `b=0.75`、`k1=1.2`），`averageLength` 投入使用；文档改为“IDF 覆盖 × BM25 词项饱和” |
-| 10 | `sections.skills` 被别的扩展占用时，takeover 会误认自己的产物 | 增加 `ownsSkillsSection` 标记：只覆盖自己的产物，别人的 `sections.skills` 一律不碰 |
-| 11 | 旧的 deferred section 可能残留 | 无 deferred 技能时主动删除自己写的 section |
-| 12 | 打包内容未验证 | 新增打包测试：`bun pm pack` → 解包 → 校验文件清单 → 经 pi 真实加载器加载解包后的目录 |
+| 10 | `sections.skills` 被别的扩展占用时，takeover 会误认自己的产物 | 用**字符串溯源**代替布尔标记：只认“当前内容与本扩展上次写出的内容逐字节相同”的 section；别人的 `sections.skills` 一律不碰；新增“本扩展写过 → 别人覆盖 → 下一轮不得碰”的测试 |
+| 11 | 旧的 deferred section 可能残留 | 无 deferred 技能时主动删除自己写的 section；删除 `sections.skills` 同样受字符串溯源约束 |
+| 12 | 打包内容未验证 | 新增打包测试：`bun pm pack` → **精确文件清单** → 解包 → 以解包目录为 cwd 经 pi 真实加载器加载 |
+
+第二轮评审提出的测试质量问题也已修正：takeover 测试原本断言了一个 fixture 里并不存在的描述（恒真），现改为断言三个技能的真实描述；搜索工具测试补上了描述断言；打包测试改为精确 allowlist（并补了 `LICENSE`）。
