@@ -25,7 +25,6 @@ function apply(overrides: {
 	hiddenTools?: string[];
 	existingSections?: Record<string, string>;
 	forceSystemPrompt?: string;
-	lastWrittenSkillsSection?: string;
 	takeoverSection?: string;
 } = {}) {
 	const config: Config = { ...DEFAULT_CONFIG, defaultSkillCount: 1, ...overrides.config };
@@ -38,7 +37,6 @@ function apply(overrides: {
 		config,
 		existingSections: overrides.existingSections ?? {},
 		forceSystemPrompt: overrides.forceSystemPrompt,
-		lastWrittenSkillsSection: overrides.lastWrittenSkillsSection,
 		takeoverSection: overrides.takeoverSection,
 	});
 }
@@ -120,30 +118,34 @@ describe("applyCatalog", () => {
 		expect(result.warnings).toHaveLength(1);
 	});
 
-	it("recognises its own skills section and replaces it", () => {
+	it("writes the merged catalog when the skills section is free", () => {
 		const merged = mergedCatalog();
-		const own = "<skills>our own earlier block</skills>";
-		const result = apply({
-			config: { renderMode: "takeover" },
-			takeoverSection: merged,
-			existingSections: { skills: own },
-			lastWrittenSkillsSection: own,
-		});
+		const result = apply({ config: { renderMode: "takeover" }, takeoverSection: merged });
 		expect(result.sections.skills).toBe(merged);
+		expect(result.wroteSkillsSection).toBe(true);
 		expect(result.warnings).toHaveLength(0);
 	});
 
-	it("does not touch a foreign skills section even after writing one earlier", () => {
+	it("does not touch a foreign skills section", () => {
 		const merged = mergedCatalog();
 		const foreign = "<skills>another extension's block</skills>";
 		const result = apply({
 			config: { renderMode: "takeover" },
 			takeoverSection: merged,
 			existingSections: { skills: foreign },
-			lastWrittenSkillsSection: "<skills>our own earlier block</skills>",
 		});
 		expect(result.sections.skills).toBe(foreign);
 		expect(result.warnings).toHaveLength(1);
+	});
+
+	it("never deletes a skills section it did not write", () => {
+		const foreign = "<skills>another extension's block</skills>";
+		const result = apply({
+			config: { defaultSkillCount: 99 },
+			existingSections: { skills: foreign },
+		});
+		expect(result.sections.skills).toBe(foreign);
+		expect(result.removeSections).not.toContain("skills");
 	});
 
 	it("falls back to the separate section when the merged catalog is unavailable", () => {

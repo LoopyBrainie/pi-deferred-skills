@@ -334,13 +334,14 @@ TUI（`ctx.hasUI`）：
 
 **并发写入**：会话内只记录**待提交的增量**（使用次数 +1、`firstSeenAt` 时间戳、pin 变更），刷盘时：
 
-1. 重新读盘（拿到别的会话刚写的最新状态）；
-2. 把增量**应用**上去：使用次数**相加**（不是取最大值——两个会话各记一次，结果必须是 +2）、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧；
-3. 原子写回。
+1. 取得**排他文件锁**（`open(path, "wx")` 原子创建；`read → apply → write` 全程在锁内，否则跨进程仍会丢更新）；
+2. 重新读盘（拿到别的会话刚写的最新状态）；
+3. 把增量**应用**上去：使用次数**相加**（不是取最大值——两个会话各记一次，结果必须是 +2）、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧；
+4. 原子写回，释放锁。
 
-pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑，所以旧会话的滞后 pin 不会把新会话取消掉的 pin 复活。
+pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`），所以旧会话的滞后 pin 不会把新会话取消掉的 pin 复活。相同毫秒内的冲突由刷盘顺序决定（锁保证了顺序），跨机器时钟偏差未处理。
 
-> 若在“写盘成功”与“清空增量”之间进程崩溃，该次增量可能被重复计入一次（窗口极小）。要彻底消除需要事务日志或 CAS，本版本不做。
+> 锁文件超过 10 秒视为残留（持有者已崩溃）并清除；获取锁最多等 5 秒。
 
 `config.json`（全部字段可选，缺省用内置默认值）：
 ```json
@@ -426,9 +427,9 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑，所以旧会话�
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、打包测试。测试 **144 项全绿**，`tsc --noEmit` 无错误。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、打包测试。测试 **149 项全绿**，`tsc --noEmit` 无错误。
 
-模块清单：`types` / `config` / `store` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
+模块清单：`types` / `config` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 
 **待办**：
 
@@ -460,3 +461,13 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑，所以旧会话�
 | 12 | 打包内容未验证 | 新增打包测试：`bun pm pack` → **精确文件清单** → 解包 → 以解包目录为 cwd 经 pi 真实加载器加载 |
 
 第二轮评审提出的测试质量问题也已修正：takeover 测试原本断言了一个 fixture 里并不存在的描述（恒真），现改为断言三个技能的真实描述；搜索工具测试补上了描述断言；打包测试改为精确 allowlist（并补了 `LICENSE`）。
+
+### 第三轮：并发与归属的收尾
+
+| # | 评审发现 | 处理 |
+|---|---|---|
+| 13 | 增量合并本身正确，但 `read → apply → write` **跨进程没有串行化** | 新增 `src/lock.ts`：以 `open(path, "wx")` 原子创建锁文件，把整个读—改—写包在锁内（锁必须在读之前拿）；残留锁 10 秒后清理，最多等 5 秒。新增**真实多进程测试**：4 个子进程在屏障后同时刷盘，最终计数 5+4=9 |
+| 14 | pin 墓碑（`tier: null`）**不进 `automatic` 组**，取消 pin 后技能会从所有分组里消失 | `classify()` 改为 `pin === undefined \|\| pin.tier === null` 即视为无 pin；新增“墓碑与从未 pin 产生相同分类”的测试 |
+| 15 | 旧版字符串 pin 格式（`"pins": {"x": "deferred"}`）会被丢弃 | `readStore()` 迁移旧格式为 `{tier, updatedAtMs: 0}`；新增迁移测试 |
+| 16 | 内容相等 ≠ 内容归属：别的扩展可能写出与我们上次**逐字节相同**的 section | 彻底去掉跨 run 的字符串溯源。由于 pi 每轮重建 prompt options，`sections.skills` 在 `before_agent_start` 时只会是**同一批次里别的扩展**写的；因此 takeover **只在 `sections.skills` 不存在时写入**，且**永不删除**已有的 `sections.skills` |
+| 17 | 相同毫秒的 pin 冲突与时钟偏差未定义 | 相同毫秒由刷盘顺序决定（锁保证顺序）；跨机器时钟偏差未处理，已在文档中注明 |

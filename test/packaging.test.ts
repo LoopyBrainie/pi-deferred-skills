@@ -38,6 +38,7 @@ describe("packaging", () => {
 			"package/src/command.ts",
 			"package/src/config.ts",
 			"package/src/index.ts",
+			"package/src/lock.ts",
 			"package/src/render.ts",
 			"package/src/search.ts",
 			"package/src/store.ts",

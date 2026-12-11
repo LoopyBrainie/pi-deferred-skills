@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG, resolveConfig } from "./config.ts";
 import { buildNotice, resolveFileReadTool } from "./render.ts";
 import { type SearchIndex, type SkillSearchEntry, buildSearchIndex, searchSkills } from "./search.ts";
 import { emptyStore, markSeen, applyDelta, emptyDelta, readStore, recordUse, setPin as setPinEntry, writeStore } from "./store.ts";
+import { withFileLock } from "./lock.ts";
 import { detectSkillUsage } from "./tracker.ts";
 import { extractTriggers } from "./triggers.ts";
 import type { PinEntry, SkillInfo, StoreData, Tier } from "./types.ts";
@@ -24,6 +25,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	const directory = join(getAgentDir(), DATA_DIR_NAME);
 	const configPath = join(directory, "config.json");
 	const dataPath = join(directory, "data.json");
+	const lockPath = `${dataPath}.lock`;
 
 	// The configuration is read once, up front: it decides whether the search
 	// tool is registered at all, and a `/reload` re-runs this factory.
@@ -41,7 +43,6 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	let epochDirty = true;
 	let delta = emptyDelta();
 	let searchIndex: SearchIndex | undefined;
-	let lastWrittenSkillsSection: string | undefined;
 	const warned = new Set<string>();
 
 	function warnOnce(message: string): void {
@@ -87,17 +88,21 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	/**
 	 * Persist usage and pins.
 	 *
-	 * The file is re-read first and this session's *pending changes* are
-	 * applied to it, so a second pi session that wrote the same file while this
-	 * session was running does not lose its history, and this session does not
-	 * lose the other's.
+	 * The whole read-modify-write happens under an exclusive lock, so two pi
+	 * sessions cannot interleave and lose each other's changes. Inside the
+	 * lock this session's *pending changes* are applied to the freshest copy of
+	 * the file, so usage counts add up instead of overwriting each other.
 	 */
-	function flushStore(): void {
+	async function flushStore(): Promise<void> {
 		if (delta.usage.size === 0 && delta.pins.size === 0) return;
 		try {
-			const merged = applyDelta(readStore(dataPath), delta);
+			const merged = await withFileLock(lockPath, () => {
+				const fresh = readStore(dataPath);
+				const result = applyDelta(fresh, delta);
+				writeStore(dataPath, result);
+				return result;
+			});
 			store = merged;
-			writeStore(dataPath, merged);
 			delta = emptyDelta();
 		} catch (error) {
 			warnOnce(
@@ -140,14 +145,14 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		return searchIndex;
 	}
 
-	function setPin(name: string, tier: Tier | undefined): void {
+	async function setPin(name: string, tier: Tier | undefined): Promise<void> {
 		const now = Date.now();
 		store = setPinEntry(store, name, tier ?? null, now);
 		const entry: PinEntry = { tier: tier ?? null, updatedAtMs: now };
 		delta.pins.set(name, entry);
 		epochDirty = true;
 		classification = undefined;
-		flushStore();
+		await flushStore();
 	}
 
 	/**
@@ -182,7 +187,6 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		epochDirty = true;
 		delta = emptyDelta();
 		searchIndex = undefined;
-		lastWrittenSkillsSection = undefined;
 	});
 
 	pi.on("session_compact", async () => {
@@ -240,7 +244,6 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 			existingSections: options.sections,
 			forceSystemPrompt: options.forceSystemPrompt,
 			takeoverSection,
-			lastWrittenSkillsSection,
 		});
 
 		for (const warning of applied.warnings) warnOnce(warning);
@@ -255,7 +258,6 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		for (const [key, value] of Object.entries(applied.sections)) {
 			if (options.sections[key] !== value) options.sections[key] = value;
 		}
-		if (applied.wroteSkillsSection) lastWrittenSkillsSection = applied.sections.skills;
 	});
 
 	pi.on("tool_result", async (event) => {
@@ -269,11 +271,11 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_settled", async () => {
-		flushStore();
+		await flushStore();
 	});
 
 	pi.on("session_shutdown", async () => {
-		flushStore();
+		await flushStore();
 	});
 
 	if (config.enabled) {

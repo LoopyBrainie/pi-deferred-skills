@@ -12,7 +12,7 @@ export interface SkillsCommandState {
 	/** False when the extension is switched off in its configuration. */
 	enabled: boolean;
 	/** Change a skill's pin and persist it. */
-	setPin: (name: string, tier: Tier | undefined) => void;
+	setPin: (name: string, tier: Tier | undefined) => Promise<void>;
 }
 
 const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
@@ -49,9 +49,9 @@ export async function handleSkillsCommand(
 			ctx.ui.notify(`No skill named "${argument}".`, "error");
 			return;
 		}
-		if (subcommand === "pin") state.setPin(target.name, "default");
-		else if (subcommand === "defer") state.setPin(target.name, "deferred");
-		else state.setPin(target.name, undefined);
+		if (subcommand === "pin") await state.setPin(target.name, "default");
+		else if (subcommand === "defer") await state.setPin(target.name, "deferred");
+		else await state.setPin(target.name, undefined);
 
 		let message: string;
 		if (subcommand === "unpin") {
@@ -112,9 +112,9 @@ export async function handleSkillsCommand(
 		return;
 	}
 
-	if (action === "Pin to default") state.setPin(name, "default");
-	else if (action === "Pin to deferred") state.setPin(name, "deferred");
-	else if (action === "Clear pin (automatic)") state.setPin(name, undefined);
+	if (action === "Pin to default") await state.setPin(name, "default");
+	else if (action === "Pin to deferred") await state.setPin(name, "deferred");
+	else if (action === "Clear pin (automatic)") await state.setPin(name, undefined);
 	else {
 		const target = state.visible.find((skill) => skill.name === name);
 		if (target) ctx.ui.notify(`${target.description}\n${target.filePath}`, "info");

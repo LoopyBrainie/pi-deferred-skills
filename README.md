@@ -131,8 +131,10 @@ are written atomically. They sit in your agent directory rather than inside
 the installed package, so updating the package never touches them.
 
 Two pi sessions can run at the same time. Each session keeps the changes it
-has not written yet, and merges them into the freshest copy of the file before
-writing, so usage counts add up instead of overwriting each other.
+has not written yet, and merges them into the freshest copy of the file
+before writing, so usage counts add up instead of overwriting each other. The
+whole read-modify-write happens under an exclusive lock file, so two sessions
+cannot interleave.
 
 ### Render modes
 

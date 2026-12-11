@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classify } from "../src/catalog.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
-import { emptyStore } from "../src/store.ts";
+import { emptyStore, setPin } from "../src/store.ts";
 import type { SkillInfo, StoreData, Tier } from "../src/types.ts";
 
 const day = 24 * 60 * 60 * 1_000;
@@ -121,5 +121,21 @@ describe("classify", () => {
 		const store = storeWith({}, { ghost: "default" });
 		const result = classify([skill("a")], store, DEFAULT_CONFIG, 0);
 		expect(result.tierByName.has("ghost")).toBe(false);
+	});
+
+	it("treats a pin tombstone as no pin at all", () => {
+		const store = storeWith({}, { alpha: "default" });
+		const cleared = setPin(store, "alpha", null, 100);
+		const result = classify([skill("alpha"), skill("beta")], cleared, DEFAULT_CONFIG, 0);
+		expect(result.tierByName.get("alpha")).toBe("default");
+		expect(result.defaultNames).toContain("alpha");
+	});
+
+	it("gives a tombstoned skill the same tier as a skill that was never pinned", () => {
+		const tombstoned = setPin(storeWith({}), "alpha", null, 100);
+		const withTombstone = classify([skill("alpha")], tombstoned, DEFAULT_CONFIG, 0);
+		const withoutPin = classify([skill("alpha")], storeWith({}), DEFAULT_CONFIG, 0);
+		expect(withTombstone.tierByName.get("alpha")).toBe(withoutPin.tierByName.get("alpha"));
+		expect(withTombstone.defaultNames).toEqual(withoutPin.defaultNames);
 	});
 });

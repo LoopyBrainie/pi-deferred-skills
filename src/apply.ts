@@ -17,13 +17,6 @@ export interface ApplyInput {
 	forceSystemPrompt?: string;
 	/** The pre-rendered merged catalog, when the takeover mode is available. */
 	takeoverSection?: string;
-	/**
-	 * The exact content this extension last wrote to `sections.skills`.
-	 *
-	 * Only content that still matches it may be replaced or removed: a boolean
-	 * flag would not survive another extension overwriting the same key.
-	 */
-	lastWrittenSkillsSection?: string;
 }
 
 export interface ApplyResult {
@@ -45,18 +38,12 @@ export interface ApplyResult {
 
 /** Remove the sections this extension owns, so a stale block cannot survive. */
 function clearOwnSections(
-	input: ApplyInput,
 	sections: Record<string, string>,
 	removed: string[],
 ): void {
 	if (DEFERRED_SECTION in sections) {
 		delete sections[DEFERRED_SECTION];
 		removed.push(DEFERRED_SECTION);
-	}
-	const ours = input.lastWrittenSkillsSection;
-	if (ours !== undefined && sections.skills === ours) {
-		delete sections.skills;
-		removed.push("skills");
 	}
 }
 
@@ -69,10 +56,10 @@ function clearOwnSections(
 function tryTakeover(input: ApplyInput, warnings: string[]): string | undefined {
 	if (input.config.renderMode !== "takeover") return undefined;
 
-	const existing = input.existingSections.skills;
-	const ours = input.lastWrittenSkillsSection;
-	const mayWriteSkillsSection = existing === undefined || existing === ours;
-	if (!mayWriteSkillsSection) {
+	// pi rebuilds the prompt options on every run, so `sections.skills` is
+	// only ever set by another extension in this same run. Writing over it
+	// would steal their section, so the takeover mode only fills a free key.
+	if (input.existingSections.skills !== undefined) {
 		warnings.push(
 			"another extension already set the skills section; the merged catalog was skipped",
 		);
@@ -116,7 +103,7 @@ export function applyCatalog(input: ApplyInput): ApplyResult {
 	};
 
 	if (!config.enabled) {
-		clearOwnSections(input, sections, removed);
+		clearOwnSections(sections, removed);
 		return finish([]);
 	}
 
@@ -134,7 +121,7 @@ export function applyCatalog(input: ApplyInput): ApplyResult {
 	// Nothing is deferred: leave pi's prompt alone and take back our own
 	// section if a previous run left one behind.
 	if (deferred.length === 0) {
-		clearOwnSections(input, sections, removed);
+		clearOwnSections(sections, removed);
 		return finish([]);
 	}
 
@@ -142,7 +129,7 @@ export function applyCatalog(input: ApplyInput): ApplyResult {
 	// Listing deferred skills then would be noise, so stay out of the way.
 	const fileReadTool = resolveFileReadTool(input.selectedTools, input.hiddenTools);
 	if (!fileReadTool) {
-		clearOwnSections(input, sections, removed);
+		clearOwnSections(sections, removed);
 		return finish([]);
 	}
 
@@ -156,11 +143,6 @@ export function applyCatalog(input: ApplyInput): ApplyResult {
 		deferred,
 		buildNotice("separate", fileReadTool),
 	);
-	const ours = input.lastWrittenSkillsSection;
-	if (ours !== undefined && sections.skills === ours) {
-		delete sections.skills;
-		removed.push("skills");
-	}
 
 	return finish(deferred.map((skill) => skill.name));
 }

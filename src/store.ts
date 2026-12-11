@@ -37,6 +37,10 @@ function normalizeUsageEntry(value: unknown): UsageEntry | undefined {
 }
 
 function normalizePinEntry(value: unknown): PinEntry | undefined {
+	// Legacy format: the tier used to be stored as a plain string.
+	if (value === "default" || value === "deferred") {
+		return { tier: value, updatedAtMs: 0 };
+	}
 	if (typeof value !== "object" || value === null) return undefined;
 	const record = value as Record<string, unknown>;
 	const { tier, updatedAtMs } = record;

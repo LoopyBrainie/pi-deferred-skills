@@ -73,6 +73,18 @@ describe("readStore", () => {
 		expect(store.pins.beta?.tier).toBeNull();
 	});
 
+	it("migrates the legacy string pin format", () => {
+		const dir = tempDir();
+		const path = join(dir, "data.json");
+		writeFileSync(
+			path,
+			JSON.stringify({ version: 1, usage: {}, pins: { beta: "deferred" } }),
+		);
+		const store = readStore(path);
+		expect(store.pins.beta?.tier).toBe("deferred");
+		expect(store.pins.beta?.updatedAtMs).toBe(0);
+	});
+
 	it("drops malformed usage entries instead of failing", () => {
 		const dir = tempDir();
 		const path = join(dir, "data.json");
