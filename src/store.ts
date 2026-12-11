@@ -166,6 +166,32 @@ export function setPin(data: StoreData, name: string, tier: Tier | null, nowMs: 
 	};
 }
 
+/** Combine two pending deltas, as when a failed flush has to be retried. */
+export function mergeDeltas(first: StoreDelta, second: StoreDelta): StoreDelta {
+	const usage = new Map(first.usage);
+	for (const [name, entry] of second.usage) {
+		const existing = usage.get(name);
+		usage.set(
+			name,
+			existing
+				? {
+						useCount: existing.useCount + entry.useCount,
+						lastUsedAtMs: Math.max(existing.lastUsedAtMs, entry.lastUsedAtMs),
+						firstSeenAtMs: Math.min(existing.firstSeenAtMs, entry.firstSeenAtMs),
+					}
+				: { ...entry },
+		);
+	}
+
+	const pins = new Map(first.pins);
+	for (const [name, entry] of second.pins) {
+		const existing = pins.get(name);
+		if (!existing || existing.updatedAtMs <= entry.updatedAtMs) pins.set(name, entry);
+	}
+
+	return { usage, pins };
+}
+
 /**
  * Apply a session's pending changes to the freshest possible read of the store.
  *

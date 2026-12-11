@@ -8,7 +8,7 @@ import { completeSkillsCommand, handleSkillsCommand } from "./command.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "./config.ts";
 import { buildNotice, resolveFileReadTool } from "./render.ts";
 import { type SearchIndex, type SkillSearchEntry, buildSearchIndex, searchSkills } from "./search.ts";
-import { emptyStore, markSeen, applyDelta, emptyDelta, readStore, recordUse, setPin as setPinEntry, writeStore } from "./store.ts";
+import { emptyStore, markSeen, applyDelta, emptyDelta, mergeDeltas, readStore, recordUse, setPin as setPinEntry, writeStore } from "./store.ts";
 import { withFileLock } from "./lock.ts";
 import { detectSkillUsage } from "./tracker.ts";
 import { extractTriggers } from "./triggers.ts";
@@ -42,6 +42,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	let fingerprint = "";
 	let epochDirty = true;
 	let delta = emptyDelta();
+	let flushQueue: Promise<void> = Promise.resolve();
 	let searchIndex: SearchIndex | undefined;
 	const warned = new Set<string>();
 
@@ -93,17 +94,42 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	 * lock this session's *pending changes* are applied to the freshest copy of
 	 * the file, so usage counts add up instead of overwriting each other.
 	 */
-	async function flushStore(): Promise<void> {
+	async function performFlush(): Promise<void> {
 		if (delta.usage.size === 0 && delta.pins.size === 0) return;
+		const pending = delta;
+		delta = emptyDelta();
 		try {
 			const merged = await withFileLock(lockPath, () => {
 				const fresh = readStore(dataPath);
-				const result = applyDelta(fresh, delta);
+				const result = applyDelta(fresh, pending);
 				writeStore(dataPath, result);
 				return result;
 			});
-			store = merged;
-			delta = emptyDelta();
+			// Changes made while the write was in flight are still pending.
+			store = applyDelta(merged, delta);
+		} catch (error) {
+			// Put the changes back so the next flush retries them.
+			delta = mergeDeltas(delta, pending);
+			throw error;
+		}
+	}
+
+	/** Serialise the flushes of this process. */
+	function flushStore(): Promise<void> {
+		const run = flushQueue.then(
+			() => performFlush(),
+			() => performFlush(),
+		);
+		flushQueue = run.then(
+			() => {},
+			() => {},
+		);
+		return run;
+	}
+
+	async function flushStoreOrWarn(): Promise<void> {
+		try {
+			await flushStore();
 		} catch (error) {
 			warnOnce(
 				`could not persist the usage store: ${error instanceof Error ? error.message : String(error)}`,
@@ -180,12 +206,14 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async () => {
+		// Persist anything still pending before the store is re-read, so a
+		// session switch cannot drop the previous session's usage.
+		await flushStoreOrWarn();
 		store = readStore(dataPath);
 		classification = undefined;
 		skills = [];
 		fingerprint = "";
 		epochDirty = true;
-		delta = emptyDelta();
 		searchIndex = undefined;
 	});
 
@@ -271,11 +299,11 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_settled", async () => {
-		await flushStore();
+		await flushStoreOrWarn();
 	});
 
 	pi.on("session_shutdown", async () => {
-		await flushStore();
+		await flushStoreOrWarn();
 	});
 
 	if (config.enabled) {

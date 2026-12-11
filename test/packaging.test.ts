@@ -62,20 +62,22 @@ describe("packaging", () => {
 		expect(pkg.dependencies ?? {}).toEqual({});
 	});
 
-	it("can be loaded by pi from an unpacked tarball", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
-		const tarball = packInto(directory);
-		const extractDirectory = mkdtempSync(join(tmpdir(), "pi-skills-defer-extract-"));
-		execFileSync("tar", ["-xzf", tarball, "-C", extractDirectory]);
+	it("installs into a clean project and loads from node_modules", async () => {
+		const packDirectory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
+		const tarball = packInto(packDirectory);
 
-		const packageDirectory = join(extractDirectory, "package");
+		const consumer = mkdtempSync(join(tmpdir(), "pi-skills-defer-consumer-"));
+		execFileSync("bun", ["init", "-y"], { cwd: consumer, stdio: "pipe" });
+		execFileSync("bun", ["add", tarball], { cwd: consumer, stdio: "pipe" });
+
+		const packageDirectory = join(consumer, "node_modules", "pi-skills-defer");
 		expect(existsSync(join(packageDirectory, "src", "index.ts"))).toBe(true);
 
 		const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-agent-"));
-		// the working directory is the unpacked package, not the project, so
-		// the package cannot borrow the project's own dependency resolution
-		const loaded = await discoverAndLoadExtensions([packageDirectory], packageDirectory, agentDir);
+		// The working directory is the consumer project, not the repository, so
+		// the package cannot borrow the project's own dependency resolution.
+		const loaded = await discoverAndLoadExtensions([packageDirectory], consumer, agentDir);
 		expect(loaded.errors).toEqual([]);
 		expect(loaded.extensions.length).toBe(1);
-	}, 60_000);
+	}, 120_000);
 });

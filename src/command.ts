@@ -49,16 +49,23 @@ export async function handleSkillsCommand(
 			ctx.ui.notify(`No skill named "${argument}".`, "error");
 			return;
 		}
-		if (subcommand === "pin") await state.setPin(target.name, "default");
-		else if (subcommand === "defer") await state.setPin(target.name, "deferred");
-		else await state.setPin(target.name, undefined);
-
 		let message: string;
 		if (subcommand === "unpin") {
 			message = `${target.name} now follows the automatic tier.`;
 		} else {
 			const tier = subcommand === "pin" ? "default" : "deferred";
 			message = `${target.name} pinned to ${tier}.`;
+		}
+		try {
+			if (subcommand === "pin") await state.setPin(target.name, "default");
+			else if (subcommand === "defer") await state.setPin(target.name, "deferred");
+			else await state.setPin(target.name, undefined);
+		} catch (error) {
+			ctx.ui.notify(
+				`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
+				"error",
+			);
+			return;
 		}
 		ctx.ui.notify(message, "info");
 		return;
@@ -112,12 +119,21 @@ export async function handleSkillsCommand(
 		return;
 	}
 
-	if (action === "Pin to default") await state.setPin(name, "default");
-	else if (action === "Pin to deferred") await state.setPin(name, "deferred");
-	else if (action === "Clear pin (automatic)") await state.setPin(name, undefined);
-	else {
+	if (action === "Show description") {
 		const target = state.visible.find((skill) => skill.name === name);
 		if (target) ctx.ui.notify(`${target.description}\n${target.filePath}`, "info");
+		return;
+	}
+
+	try {
+		if (action === "Pin to default") await state.setPin(name, "default");
+		else if (action === "Pin to deferred") await state.setPin(name, "deferred");
+		else await state.setPin(name, undefined);
+	} catch (error) {
+		ctx.ui.notify(
+			`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
+			"error",
+		);
 	}
 }
 

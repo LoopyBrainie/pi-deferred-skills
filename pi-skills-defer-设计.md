@@ -381,6 +381,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 1. **pi 渲染格式漂移**（仅影响 `takeover`）：严格锚点校验 + fail-open 到 `separate` + 一次性 warning。`separate`（默认）不受影响。
 2. **`forceSystemPrompt` 冲突**：其它扩展整段替换系统提示词时 section 全部失效。检测到 `systemPromptOptions.forceSystemPrompt !== undefined` → 打一次性 warning 并跳过本轮所有渲染。
 3. **多扩展同改 section**：文档顺序即 handler 顺序，后写覆盖先写。本插件只在 `sections.pi_skills_deferred` 这个命名空间键上写，不碰 `sections.skills`（separate 模式），降低踩踏面。
+   > **前提（已核对 pi 1.9.1 源码）**：`before_agent_start` 拿到的是 `normalizeBuildSystemPromptOptions(this._baseSystemPromptOptions)` 的**新拷贝**，而 `_baseSystemPromptOptions` 由 `_rebuildSystemPrompt()` 重建时**不带 `sections` 字段** → `normalizeBuildSystemPromptOptions` 给出 `sections: {}`。因此 `before_agent_start` 时 `sections.skills` 只可能来自**同一批次里更早的 handler**。takeover 模式据此只写“空位”，且**永不删除**已有的 `sections.skills`（不是自己的就不碰）；`pi_skills_deferred` 则是本插件命名空间下的自有键，可写可删。
 4. **`sections.skills` 被他人预置**：separate 模式不碰它；takeover 模式检测到已存在则 fail-open。
 5. **压缩（compaction）**：pi 的 section diff 与压缩无关——压缩后下一轮重新 diff，字节相同则不产生补丁。`session_compact` 触发 epoch 重算，可能产生一次补丁（此时缓存本已失效，代价为零）。
 6. **技能文件在会话中途变化**：需 `/reload` → 扩展实例重建 → 新 epoch → 新分类。
@@ -427,7 +428,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、打包测试。测试 **149 项全绿**，`tsc --noEmit` 无错误。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。测试 **156 项全绿**，`tsc --noEmit` 无错误。
 
 模块清单：`types` / `config` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 
@@ -438,6 +439,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 3. `/reload` 热生效的人工验证。
 4. takeover 模式的运行时失配路径：渲染层已有单元测试，运行时降级尚未人为触发。
 5. 检索命中率指标（无计数器实现）。
+6. epoch 边界矩阵（pin 变更、压缩、会话切换）的自动化测试——行为已实现，尚无覆盖。
 
 ---
 
@@ -471,3 +473,14 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 | 15 | 旧版字符串 pin 格式（`"pins": {"x": "deferred"}`）会被丢弃 | `readStore()` 迁移旧格式为 `{tier, updatedAtMs: 0}`；新增迁移测试 |
 | 16 | 内容相等 ≠ 内容归属：别的扩展可能写出与我们上次**逐字节相同**的 section | 彻底去掉跨 run 的字符串溯源。由于 pi 每轮重建 prompt options，`sections.skills` 在 `before_agent_start` 时只会是**同一批次里别的扩展**写的；因此 takeover **只在 `sections.skills` 不存在时写入**，且**永不删除**已有的 `sections.skills` |
 | 17 | 相同毫秒的 pin 冲突与时钟偏差未定义 | 相同毫秒由刷盘顺序决定（锁保证顺序）；跨机器时钟偏差未处理，已在文档中注明 |
+
+### 第四轮：锁的归属安全与进程内串行化
+
+| # | 评审发现 | 处理 |
+|---|---|---|
+| 18 | 锁没有**归属**：两个竞争者同时判定陈旧锁，A 重建后 B 的延迟清理会删掉 A 的新锁；持有者暂停超过阈值后恢复，其 `finally` 会删掉别人的锁 | 锁文件写入**持有者 pid + 唯一 token**；清理前**重读**并比对 token，只删“仍然是观察到的那把锁”；释放时也只删**仍是自己 token** 的锁。持有者是否存活用 `process.kill(pid, 0)` 判断（活着的慢持有者不会被当成陈旧），不再依赖固定超时 |
+| 19 | 异步刷盘引入**进程内竞态**：两个 handler 重叠时可能重复计入或丢失增量，`store = merged` 会覆盖更新的本地状态 | 刷盘前先把待提交增量**摘走**（detach），写盘期间产生的新增量留在队列里；刷盘后用 `applyDelta(merged, delta)` 把新增量重新叠回本地视图；失败时把摘走的增量**合回**队列等待重试；同进程内的刷盘用**串行队列**保证不重叠 |
+| 20 | 持久化失败被吞掉，`/skills pin` 会报告成功 | `flushStore()` 失败会抛出；`setPin()` 把错误抛给命令层，命令层提示“The pin was not saved” |
+| 21 | `session_start` 直接清空待提交状态，会丢使用记录 | `session_start` 先 `await flushStoreOrWarn()` 再重新读盘；待提交增量不再被清空 |
+| 22 | 锁的测试不确定（屏障在取锁之前，坏实现也可能通过） | 新增 `test/lock.test.ts`：持锁时另一个进程进不去；锁在回调期间存在；**持有者活着时不会被当成陈旧**；已死进程留下的锁可被接管；**释放时不会删掉别人的锁**（持有期间被替换成他人的锁，退出后仍在）；超时抛错 |
+| 23 | 打包测试只做“解包”，不等于干净的消费者 | 打包测试改为 `bun init` + `bun add <tarball>` 到一个**空项目**，再从其 `node_modules` 里经 pi 真实加载器加载（工作目录也是那个空项目，不会借用仓库的依赖解析） |
