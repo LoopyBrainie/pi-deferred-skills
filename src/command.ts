@@ -17,6 +17,26 @@ export interface SkillsCommandState {
 
 const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
 
+/**
+ * Report something to the user.
+ *
+ * In the TUI and in RPC mode `ctx.ui.notify` shows a notification. Print and
+ * JSON mode have no UI, and pi's UI context there is a no-op, so the message
+ * goes to stderr instead: stdout belongs to the assistant answer in print
+ * mode and to the event stream in JSON mode.
+ */
+function emit(
+	ctx: ExtensionCommandContext,
+	message: string,
+	level: "info" | "warning" | "error" = "info",
+): void {
+	if (ctx.hasUI) {
+		ctx.ui.notify(message, level);
+		return;
+	}
+	process.stderr.write(`${message}\n`);
+}
+
 function describeSkill(skill: SkillInfo, current: Classification, store: StoreData): string {
 	const tier = current.tierByName.get(skill.name) ?? "default";
 	const score = current.scores.get(skill.name) ?? 0;
@@ -41,12 +61,12 @@ export async function handleSkillsCommand(
 
 	if (subcommand === "pin" || subcommand === "defer" || subcommand === "unpin") {
 		if (!state.enabled) {
-			ctx.ui.notify("pi-skills-defer is disabled in its configuration.", "warning");
+			emit(ctx, "pi-skills-defer is disabled in its configuration.", "warning");
 			return;
 		}
 		const target = state.visible.find((skill) => skill.name === argument);
 		if (!target) {
-			ctx.ui.notify(`No skill named "${argument}".`, "error");
+			emit(ctx, `No skill named "${argument}".`, "error");
 			return;
 		}
 		let message: string;
@@ -61,37 +81,39 @@ export async function handleSkillsCommand(
 			else if (subcommand === "defer") await state.setPin(target.name, "deferred");
 			else await state.setPin(target.name, undefined);
 		} catch (error) {
-			ctx.ui.notify(
+			emit(
+				ctx,
 				`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
 				"error",
 			);
 			return;
 		}
-		ctx.ui.notify(message, "info");
+		emit(ctx, message, "info");
 		return;
 	}
 
 	if (subcommand === "show") {
 		const target = state.visible.find((skill) => skill.name === argument);
 		if (!target) {
-			ctx.ui.notify(`No skill named "${argument}".`, "error");
+			emit(ctx, `No skill named "${argument}".`, "error");
 			return;
 		}
-		ctx.ui.notify(`${target.name}\n${target.description}\n${target.filePath}`, "info");
+		emit(ctx, `${target.name}\n${target.description}\n${target.filePath}`, "info");
 		return;
 	}
 
 	if (subcommand === "list" || (!ctx.hasUI && trimmed !== "")) {
 		if (subcommand !== "list") {
-			ctx.ui.notify(`Unknown subcommand "${subcommand}".`, "error");
+			emit(ctx, `Unknown subcommand "${subcommand}".`, "error");
 			return;
 		}
-		ctx.ui.notify(describeCatalog(state), "info");
+		emit(ctx, describeCatalog(state), "info");
 		return;
 	}
 
 	if (!ctx.hasUI) {
-		ctx.ui.notify(
+		emit(
+			ctx,
 			`${state.current.defaultNames.length} default / ${state.current.deferredNames.length} deferred`,
 			"info",
 		);
@@ -121,7 +143,7 @@ export async function handleSkillsCommand(
 
 	if (action === "Show description") {
 		const target = state.visible.find((skill) => skill.name === name);
-		if (target) ctx.ui.notify(`${target.description}\n${target.filePath}`, "info");
+		if (target) emit(ctx, `${target.description}\n${target.filePath}`, "info");
 		return;
 	}
 
@@ -130,7 +152,8 @@ export async function handleSkillsCommand(
 		else if (action === "Pin to deferred") await state.setPin(name, "deferred");
 		else await state.setPin(name, undefined);
 	} catch (error) {
-		ctx.ui.notify(
+		emit(
+			ctx,
 			`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
 			"error",
 		);
