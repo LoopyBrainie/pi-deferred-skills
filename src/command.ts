@@ -20,10 +20,13 @@ const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
 /**
  * Report something to the user.
  *
- * In the TUI and in RPC mode `ctx.ui.notify` shows a notification. Print and
- * JSON mode have no UI, and pi's UI context there is a no-op, so the message
+ * In the TUI and in RPC mode `ctx.ui.notify` shows a notification. Where pi
+ * injects no UI context the notification would be swallowed, so the message
  * goes to stderr instead: stdout belongs to the assistant answer in print
  * mode and to the event stream in JSON mode.
+ *
+ * Both non-interactive modes take this path. Print mode was observed in a
+ * real run; JSON mode is the same code path but has no separate run yet.
  */
 function emit(
 	ctx: ExtensionCommandContext,

@@ -313,7 +313,9 @@ TUI（`ctx.hasUI`）：
 
 非 UI（`ctx.hasUI === false`，print / JSON 模式）：退化为命令行子命令 `list` / `pin <name>` / `defer <name>` / `unpin <name>` / `show <name>`，输出纯文本。
 
-**输出通道**：TUI 与 RPC 模式用 `ctx.ui.notify`；print 与 JSON 模式下 pi 不注入 UI 上下文（`ctx.ui.notify` 落到空实现），因此改为直接写 **stderr**——print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能被插件占用。
+**输出通道**：TUI 与 RPC 模式用 `ctx.ui.notify`；pi 不注入 UI 上下文的模式（print 与 JSON）里 notify 落空，命令改为直接写 **stderr**——print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能被插件占用。
+
+> **证据状态**：print 模式已在真实运行中观察到（`/skills list` 无输出 → 修复后输出到 stderr），并有 `test/command.test.ts` 固化为单元测试（有 UI → notify；无 UI → stderr；两种情况都不写 stdout）；JSON 模式走的是同一条代码路径，但**尚未单独跑过真实运行**。
 
 命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。
 
@@ -509,7 +511,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 | # | 缺陷 | 处理 |
 |---|---|---|
-| 24 | `/skills` 命令在 **print / JSON 模式下完全静默**。设计假设“无 UI 时退化为命令行输出”，但 pi 在这两种模式下根本不注入 UI 上下文（`bindings.uiContext` 为 `undefined`），`ctx.ui.notify` 落到空实现；`ctx.hasUI` 只在 TUI 与 RPC 模式为真 | 新增 `emit()`：`ctx.hasUI` 为真时用 `ctx.ui.notify`，否则直接写 **stderr**（print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能污染）。**此修正保留**，它是产品行为修复，不属于被撤回的测试脚手架 |
+| 24 | `/skills` 命令在 **print / JSON 模式下完全静默**。设计假设“无 UI 时退化为命令行输出”，但 pi 在非交互模式下根本不注入 UI 上下文（`bindings.uiContext` 为 `undefined`），`ctx.ui.notify` 落到空实现；`ctx.hasUI` 只在 TUI 与 RPC 模式为真 | 新增 `emit()`：`ctx.hasUI` 为真时用 `ctx.ui.notify`，否则直接写 **stderr**（print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能污染）。**此修正保留**，它是产品行为修复，不属于被撤回的测试脚手架；并补 `test/command.test.ts` 固化“有 UI → notify / 无 UI → stderr / 不写 stdout”。print 模式已有真实运行证据，JSON 模式走同一代码路径但尚未单独实跑 |
 | 25 | 行为测试的**隔离并不完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 仍会从 `~/.agents/skills` 发现技能（用户的真实技能混进了被测目录） | 已写入 §8.1 作为重建时的硬要求：`HOME` 与 `XDG_*` 一并重定向，父进程的 `PI_*` 变量不得继承 |
 
 > **方法论**：第 24 条属于“**假设宿主行为**”而非“实现写错”。凡是结论依赖 pi 具体运行模式的断言，都必须放到真实 CLI 里跑一次——单测里的 mock 会把错误假设一起固化下来。
