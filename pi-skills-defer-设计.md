@@ -313,6 +313,8 @@ TUI（`ctx.hasUI`）：
 
 非 UI（`ctx.hasUI === false`，print / JSON 模式）：退化为命令行子命令 `list` / `pin <name>` / `defer <name>` / `unpin <name>` / `show <name>`，输出纯文本。
 
+**输出通道**：TUI 与 RPC 模式用 `ctx.ui.notify`；print 与 JSON 模式下 pi 不注入 UI 上下文（`ctx.ui.notify` 落到空实现），因此改为直接写 **stderr**——print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能被插件占用。
+
 命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。
 
 **此命令只改档位，不改 pi 自身的 `/skill:` 命令列表**（后者来自 resource loader，保持原样）。
@@ -421,8 +423,17 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 | 7 | **工具可用性** | `skills_search` 能命中 deferred 技能并返回 name/description/location；无命中时给出明确说明 | ✅ | `e2e.test.ts` |
 | 8 | **使用统计** | 读取技能文件后 `data.json` 记录 useCount | ✅ | `e2e.test.ts` |
 | 9 | **epoch 边界** | pin 变更、压缩、会话切换各自产生预期的单次变更；模型切换不改变 skills section | ⏳ 待补 | — |
-| 10 | **实际请求捕获** | 用 `before_provider_request` 抓真实 provider payload：系统前缀不变，工具结果只出现在尾部 | ⏳ 待补（需真实 provider） | — |
+| 10 | **实际请求捕获** | 用 `before_provider_request` 抓真实 provider payload：系统前缀不变，工具结果只出现在尾部 | ⏳ 待补（需重建为本地 stub provider，见 §9 待办 6） | — |
 | 11 | **takeover 失配** | 锚点缺失/重复时 fail-open 到 `separate` 并 warning；不丢技能 | ✅（渲染层）/ ⏳ 运行时 | `render.test.ts` |
+
+### 8.1 行为测试的设计要求（尚未实现）
+
+行为测试要验证的是**真实 pi 发给模型的请求体**，而不是本插件自己的返回值；因此它必须与契约测试并存。以下要求来自对第一版实现的自审与外部评审：
+
+- **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 `anthropic-messages` provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider（如 `cc-switch-mini-max`）只作为显式 opt-in 的冒烟测试。
+- **隔离必须完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 还会发现 `~/.agents/skills`；因此 `HOME` 与 `XDG_*` 都要重定向，并且父进程的 `PI_*` 变量不得继承。
+- **不得自比**：每次 CLI 调用用独立的捕获文件，否则“两次运行字节一致”的断言会拿第一次的记录与第一次比较，恒真。
+- **断言对象是字节**：`system` / `tools` / 消息前缀必须逐字节比对，不能先把 block 拼接成字符串再比。
 
 ---
 
@@ -435,11 +446,11 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 **待办**：
 
 1. npm 发布（`npm publish`），确认 `pi install npm:pi-skills-defer` 可用。
-2. 契约测试第 10 项：真实 provider payload 捕获（需一次真实模型调用）。
-3. `/reload` 热生效的人工验证。
-4. takeover 模式的运行时失配路径：渲染层已有单元测试，运行时降级尚未人为触发。
-5. 检索命中率指标（无计数器实现）。
-6. epoch 边界矩阵（pin 变更、压缩、会话切换）的自动化测试——行为已实现，尚无覆盖。
+2. `/reload` 热生效的人工验证。
+3. takeover 模式的运行时失配路径：渲染层已有单元测试，运行时降级尚未人为触发。
+4. 检索命中率指标（无计数器实现）。
+5. epoch 边界矩阵（pin 变更、压缩、会话切换）的自动化测试——行为已实现，尚无覆盖。
+6. **行为测试套件重建**：第一版（真实 provider + 复制本机 `models.json`）已撤回——它依赖真实凭据与外网，且“字节稳定”用例因捕获文件跨调用追加而变成自比。重建方案见 §8.1：默认用本地 stub provider，`cc-switch-mini-max` 保留为显式 opt-in 的冒烟测试。
 
 > **诊断环境的坑**：本机 pi-lens 的 TypeScript 语言服务器是 `vtsls`（全局 `~/.pi-lens/config.json` 里的 `lsp.serverOverrides.typescript.command = ["vtsls","--stdio"]`）。它是 **push-only** provider（`advertised=false`），所以：
 >
@@ -491,3 +502,16 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 | 21 | `session_start` 直接清空待提交状态，会丢使用记录 | `session_start` 先 `await flushStoreOrWarn()` 再重新读盘；待提交增量不再被清空 |
 | 22 | 锁的测试不确定（屏障在取锁之前，坏实现也可能通过） | 新增 `test/lock.test.ts`：持锁时另一个进程进不去；锁在回调期间存在；**持有者活着时不会被当成陈旧**；已死进程留下的锁可被接管；**释放时不会删掉别人的锁**（持有期间被替换成他人的锁，退出后仍在）；超时抛错 |
 | 23 | 打包测试只做“解包”，不等于干净的消费者 | 打包测试改为 `bun init` + `bun add <tarball>` 到一个**空项目**，再从其 `node_modules` 里经 pi 真实加载器加载（工作目录也是那个空项目，不会借用仓库的依赖解析） |
+
+### 第五轮：真实 provider 行为测试（已撤回，保留结论）
+
+契约测试与单元测试验证的是**本插件的逻辑**；它们无法发现“pi 在这个模式下根本不调用 notify”这类**宿主行为**假设错误。第五轮曾引入“真实 pi CLI + 真实 provider”的行为测试，它暴露了两个此前无法发现的缺陷；**但该套件本身已被撤回**（依赖真实凭据与外网，且“字节稳定”用例因捕获文件跨调用追加而变成自比），重建方案见 §8.1。
+
+| # | 缺陷 | 处理 |
+|---|---|---|
+| 24 | `/skills` 命令在 **print / JSON 模式下完全静默**。设计假设“无 UI 时退化为命令行输出”，但 pi 在这两种模式下根本不注入 UI 上下文（`bindings.uiContext` 为 `undefined`），`ctx.ui.notify` 落到空实现；`ctx.hasUI` 只在 TUI 与 RPC 模式为真 | 新增 `emit()`：`ctx.hasUI` 为真时用 `ctx.ui.notify`，否则直接写 **stderr**（print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能污染）。**此修正保留**，它是产品行为修复，不属于被撤回的测试脚手架 |
+| 25 | 行为测试的**隔离并不完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 仍会从 `~/.agents/skills` 发现技能（用户的真实技能混进了被测目录） | 已写入 §8.1 作为重建时的硬要求：`HOME` 与 `XDG_*` 一并重定向，父进程的 `PI_*` 变量不得继承 |
+
+> **方法论**：第 24 条属于“**假设宿主行为**”而非“实现写错”。凡是结论依赖 pi 具体运行模式的断言，都必须放到真实 CLI 里跑一次——单测里的 mock 会把错误假设一起固化下来。
+>
+> 另一条教训：第 25 条与撤回理由指向同一个问题——**测试装置自身必须先被审视**。一个会自比的断言比没有断言更危险，它会让绿色的测试报告掩盖未覆盖的行为。
