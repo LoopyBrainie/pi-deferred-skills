@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createTempDir } from "./fixtures/temp-dir.ts";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -48,7 +48,7 @@ interface HarnessOptions {
  * produces the expected prompt changes.
  */
 async function harness(options: HarnessOptions = {}): Promise<Harness> {
-	const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-agent-"));
+	const agentDir = createTempDir("pi-skills-defer-agent-");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 
 	mkdirSync(join(agentDir, "pi-skills-defer"), { recursive: true });

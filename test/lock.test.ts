@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createTempDir } from "./fixtures/temp-dir.ts";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { withFileLock } from "../src/lock.ts";
@@ -10,7 +10,7 @@ const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = join(projectRoot, "test", "fixtures", "lock-wait.ts");
 
 function tempLockPath(): string {
-	return join(mkdtempSync(join(tmpdir(), "pi-skills-defer-lock-")), "data.json.lock");
+	return join(createTempDir("pi-skills-defer-lock-"), "data.json.lock");
 }
 
 /** A process id that is not running. */

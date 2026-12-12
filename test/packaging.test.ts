@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createTempDir } from "./fixtures/temp-dir.ts";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent";
@@ -20,7 +20,7 @@ function packInto(directory: string): string {
 
 describe("packaging", () => {
 	it("ships exactly the files pi needs and nothing else", () => {
-		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
+		const directory = createTempDir("pi-skills-defer-pack-");
 		const tarball = packInto(directory);
 
 		const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf-8" })
@@ -63,17 +63,17 @@ describe("packaging", () => {
 	});
 
 	it("installs into a clean project and loads from node_modules", async () => {
-		const packDirectory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
+		const packDirectory = createTempDir("pi-skills-defer-pack-");
 		const tarball = packInto(packDirectory);
 
-		const consumer = mkdtempSync(join(tmpdir(), "pi-skills-defer-consumer-"));
+		const consumer = createTempDir("pi-skills-defer-consumer-");
 		execFileSync("bun", ["init", "-y"], { cwd: consumer, stdio: "pipe" });
 		execFileSync("bun", ["add", tarball], { cwd: consumer, stdio: "pipe" });
 
 		const packageDirectory = join(consumer, "node_modules", "pi-skills-defer");
 		expect(existsSync(join(packageDirectory, "src", "index.ts"))).toBe(true);
 
-		const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-agent-"));
+		const agentDir = createTempDir("pi-skills-defer-agent-");
 		// The working directory is the consumer project, not the repository, so
 		// the package cannot borrow the project's own dependency resolution.
 		const loaded = await discoverAndLoadExtensions([packageDirectory], consumer, agentDir);

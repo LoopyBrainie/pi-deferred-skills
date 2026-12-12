@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createTempDir } from "./fixtures/temp-dir.ts";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { emptyStore, writeStore } from "../src/store.ts";
@@ -23,7 +23,7 @@ async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<voi
 
 describe("concurrent sessions", () => {
 	it("adds up the usage recorded by several processes at the same time", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-concurrent-"));
+		const directory = createTempDir("pi-skills-defer-concurrent-");
 		const dataPath = join(directory, "data.json");
 		const barrierPath = join(directory, "go");
 

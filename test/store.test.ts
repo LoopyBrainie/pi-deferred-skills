@@ -1,6 +1,6 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createTempDir } from "./fixtures/temp-dir.ts";
 import { describe, expect, it } from "vitest";
 import {
 	applyDelta,
@@ -18,7 +18,7 @@ import {
 import { DEFAULT_CONFIG } from "../src/config.ts";
 
 function tempDir(): string {
-	return mkdtempSync(join(tmpdir(), "pi-skills-defer-"));
+	return createTempDir("pi-skills-defer-");
 }
 
 describe("readStore", () => {
