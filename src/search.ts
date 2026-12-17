@@ -212,58 +212,66 @@ export function searchSkills(
 	const trimmedQuery = query.trim();
 	if (!trimmedQuery || index.documents.size === 0) return [];
 
+	const normalizedQuery = normalizePhrase(trimmedQuery);
 	const queryTokens = [...new Set(tokenize(trimmedQuery))].filter(
 		(token) => (index.documentFrequency.get(token) ?? 0) > 0,
 	);
-	if (queryTokens.length === 0) return [];
-
 	const totalIdf = queryTokens.reduce((sum, token) => sum + inverseDocumentFrequency(index, token), 0);
-	if (totalIdf <= 0) return [];
-	const normalizedQuery = normalizePhrase(trimmedQuery);
 	const hits: SearchHit[] = [];
 
 	for (const [name, tokens] of index.documents) {
 		const entry = index.entries.get(name);
 		if (!entry) continue;
 
-		const frequencies = new Map<string, number>();
-		for (const token of tokens) {
-			frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
-		}
-
-		let matchedIdf = 0;
-		let saturationSum = 0;
-		let matchedCount = 0;
-		const lengthNorm =
-			index.averageLength > 0
-				? 1 - TERM_LENGTH_B + (TERM_LENGTH_B * tokens.length) / index.averageLength
-				: 1;
-		for (const token of queryTokens) {
-			const frequency = frequencies.get(token);
-			if (!frequency) continue;
-			const idf = inverseDocumentFrequency(index, token);
-			matchedIdf += idf;
-			saturationSum += frequency / (frequency + TERM_SATURATION_K * lengthNorm);
-			matchedCount += 1;
-		}
-		if (matchedCount === 0) continue;
-
-		const coverage = matchedIdf / totalIdf;
-		const saturation = saturationSum / matchedCount;
-		let score = coverage * (0.5 + 0.5 * saturation);
-
-		const normalizedName = normalizePhrase(name);
-		if (normalizedName && containsPhrase(normalizedQuery, normalizedName)) {
-			score = Math.max(score, 0.9);
-		}
-		for (const [phrase, owners] of index.triggerPhrases) {
-			if (owners.includes(name) && containsPhrase(normalizedQuery, phrase)) {
-				score = 1;
-				break;
+		// L1 is evaluated before token gating: a short or stopword-only query
+		// still matches an exact trigger or the skill's own name.
+		let l1Score = 0;
+		if (normalizedQuery) {
+			const normalizedName = normalizePhrase(name);
+			if (normalizedName && containsPhrase(normalizedQuery, normalizedName)) {
+				l1Score = 0.9;
+			}
+			for (const [phrase, owners] of index.triggerPhrases) {
+				if (owners.includes(name) && containsPhrase(normalizedQuery, phrase)) {
+					l1Score = 1;
+					break;
+				}
 			}
 		}
 
-		if (score < threshold) continue;
+		let l2Score = 0;
+		if (queryTokens.length > 0 && totalIdf > 0) {
+			const frequencies = new Map<string, number>();
+			for (const token of tokens) {
+				frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
+			}
+
+			let matchedIdf = 0;
+			let saturationSum = 0;
+			let matchedCount = 0;
+			const lengthNorm =
+				index.averageLength > 0
+					? 1 - TERM_LENGTH_B + (TERM_LENGTH_B * tokens.length) / index.averageLength
+					: 1;
+			for (const token of queryTokens) {
+				const frequency = frequencies.get(token);
+				if (!frequency) continue;
+				const idf = inverseDocumentFrequency(index, token);
+				matchedIdf += idf;
+				saturationSum += frequency / (frequency + TERM_SATURATION_K * lengthNorm);
+				matchedCount += 1;
+			}
+			if (matchedCount > 0) {
+				const coverage = matchedIdf / totalIdf;
+				const saturation = saturationSum / matchedCount;
+				l2Score = coverage * (0.5 + 0.5 * saturation);
+			}
+		}
+
+		// Exact trigger/name hits bypass the relevance threshold; the threshold
+		// only filters L2-only matches.
+		if (l1Score === 0 && l2Score < threshold) continue;
+		const score = Math.max(l2Score, l1Score);
 		hits.push({ name, description: entry.description, location: entry.location, score });
 	}
 
