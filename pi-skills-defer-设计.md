@@ -126,7 +126,7 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 │         └─ takeover（可选）:                                   │
 │              opts.sections.skills = 合并块                     │
 │                                                              │
-│  tool_execution_end ── LoadTracker ── 技能文件读取 → useCount++ │
+│  tool_result ── LoadTracker ── 技能文件读取 → useCount++        │
 │                                                              │
 │  registerTool("skills_search") ── BM25 + 触发词检索            │
 │  registerCommand("skills")      ── 档位管理 UI / CLI           │
@@ -163,7 +163,7 @@ pi-skills-defer/
 └── test/
     ├── *.test.ts         # 纯模块、契约、e2e、并发、锁、打包等 vitest 文件
     ├── fixtures/         # 并发测试用的屏障脚本等
-    └── behavior/         # 干净容器行为测试（Containerfile / stub / runner / real-proxy / run-real / extensions / README）
+    └── behavior/         # 干净容器行为测试（Containerfile / stub / runner / real-proxy / run-real / run-with-openrouter.sh / extensions / README）
 ```
 
 ---
@@ -176,7 +176,7 @@ pi-skills-defer/
 
 判定（对每个 `disableModelInvocation !== true` 的技能）：
 
-1. **用户 pin**：`pins[name] === "default"` → default；`pins[name] === "deferred"` → deferred。**永远胜出**。
+1. **用户 pin**：`pins[name]?.tier === "default"` → default；`pins[name]?.tier === "deferred"` → deferred。**永远胜出**。
 2. **自动档**：自动候选（无 pin 或墓碑）按评分排序，取前 `max(0, defaultSkillCount − pinned default 数)` 个 → default，其余 → deferred。pinned default **占用名额**：default 总数上限为 `defaultSkillCount`；若 pinned default 本身已超过 `defaultSkillCount`，全部 pin 仍保留为 default，自动档名额为 0。
    - `score = max(decayedUsage, protectionBoost)`
    - `decayedUsage = useCount × 0.5^(距上次使用天数 / halfLifeDays)`，`useCount === 0` 时为 `0`
@@ -195,7 +195,7 @@ pi-skills-defer/
 
 epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的档位），但因为档位不变、列表不变，渲染出的字节不变 → pi 的 diff 不产生补丁。
 
-命令路径（`/skills`）与 `before_agent_start` 共用 `classificationFor`：若 `epochDirty` 为真（例如刚经历 `session_compact`）、没有缓存或技能集指纹变化，**命令读取档位时也会立即重算并清除 `epochDirty`**，随后下一次 `before_agent_start` 复用同一结果，不会显示压缩前的陈旧档位。两条路径都用权威完整技能列表（含 `disableModelInvocation` 技能）计算 fingerprint；只读命令不会因列表口径不同而触发重算或推进档位。
+命令路径（`/skills`）通过 `classificationFor` 执行与 `before_agent_start` 内联实现相同的 epoch/fingerprint 判定：若 `epochDirty` 为真（例如刚经历 `session_compact`）、没有缓存或技能集指纹变化，**命令读取档位时也会立即重算并清除 `epochDirty`**，随后下一次 `before_agent_start` 复用同一结果，不会显示压缩前的陈旧档位。两条路径都用权威完整技能列表（含 `disableModelInvocation` 技能）计算 fingerprint；只读命令不会因列表口径不同而触发重算或推进档位。
 
 ### 4.2 渲染：两种模式
 
@@ -309,7 +309,7 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 
 > `input` 事件在 pi 展开技能命令之前触发，原始文本里的 `/skill:` 名字可能不存在，所以不用它做统计。
 
-**持久化**：在 `agent_settled`（最终边界，`agent_end` 不代表结束）+ `session_shutdown` 兜底刷盘；文件锁内重新读盘并应用本会话增量（计数**相加**、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧、pin 按 `updatedAtMs` 后写覆盖、取消写墓碑），再临时文件 + `rename` 原子写回。完整并发规则见 §4.7。
+**持久化**：在 `agent_settled`（最终边界，`agent_end` 不代表结束）刷盘，`session_start` 重读 store 前与 `session_shutdown` 兜底刷盘；文件锁内重新读盘并应用本会话增量（计数**相加**、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧、pin 按 `updatedAtMs` 后写覆盖、取消写墓碑），再临时文件 + `rename` 原子写回。完整并发规则见 §4.7。
 
 **晋升**：下一 epoch 边界按 §4.1 重算。**同一次会话内不自动晋升**——这是刻意的：档位一变就会改 section 字节 → 破坏前缀缓存。
 
@@ -328,7 +328,7 @@ TUI（`ctx.hasUI`）：
 
 > **证据状态**：print、JSON、RPC 三种模式均已在干净容器内通过真实 pi CLI 验证（`test/behavior/run-behavior.mjs`）：print/JSON 的命令输出只出现在 stderr、stdout 保持干净/合法 JSONL；RPC 通过 `extension_ui_request` 的 notify 通道输出；三种命令调用都不产生模型请求。`test/command.test.ts` 继续固化 notify/stderr 分支。
 
-命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。命令读取档位走与 `before_agent_start` 相同的 `classificationFor`：`epochDirty` 为真（如刚压缩）时立即重算并清除标记，不会显示压缩前的陈旧档位；display 过滤 `disableModelInvocation`，但用于 fingerprint 的分类输入保留完整列表，只读命令不会触发重算或推进档位。
+命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。命令读取档位通过 `classificationFor` 执行与 `before_agent_start` 内联逻辑相同的 epoch/fingerprint 判定：`epochDirty` 为真（如刚压缩）时立即重算并清除标记，不会显示压缩前的陈旧档位；display 过滤 `disableModelInvocation`，但用于 fingerprint 的分类输入保留完整列表，只读命令不会触发重算或推进档位。
 
 **此命令只改档位，不改 pi 自身的 `/skill:` 命令列表**（后者来自 resource loader，保持原样）。
 
@@ -382,7 +382,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 | 事件 | 用途 |
 |---|---|
-| `session_start` | 读 `data.json`（`config.json` 已在扩展工厂初始化时读取，`/reload` 重建实例时重读）；重置 epoch 状态与索引缓存；`reason === "reload"` 时同样重置 |
+| `session_start` | 先刷盘待提交增量，再读 `data.json`（`config.json` 已在扩展工厂初始化时读取，`/reload` 重建实例时重读）；重置 epoch 状态与索引缓存；`reason === "reload"` 时同样重置 |
 | `before_agent_start` | 判定 epoch 边界 → 必要时重算档位；过滤 `opts.skills`；写 `opts.sections.pi_skills_deferred`（或 takeover 块）；识别 `/skill:` 展开的技能块 |
 | `session_compact` | 标记 epoch 边界（E2），下一轮重算档位 |
 | `tool_result` | 识别技能文件读取 → useCount++（`tool_result` 携带 `input` 与 `ctx.cwd`，且只对真正执行且未失败的调用触发） |
@@ -454,13 +454,13 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 - **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider 只作为显式 opt-in 的冒烟测试（已用运行时注入凭据与 OpenRouter Responses API 执行，见 §10 第八轮）。
 - **隔离必须完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 还会发现 `~/.agents/skills`；因此 `HOME` 与 `XDG_*` 都要重定向，并且父进程的 `PI_*` 变量不得继承。
 - **不得自比**：每次 CLI 调用用独立的捕获文件，否则“两次运行字节一致”的断言会拿第一次的记录与第一次比较，恒真。
-- **断言对象是字节**：`system` / `tools` / 消息前缀必须逐字节比对，不能先把 block 拼接成字符串再比。
+- **以捕获的原始请求为真值**：字节稳定性用例直接比较原始请求体字节；其余用例从捕获的原始请求体解析出 `system` / `tools` / 消息内容后再与未修改 pi 的输出逐内容对照，不能拿本插件 helper 的返回值自比。
 
 ---
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。本地测试 **202 项全绿**，`tsc --noEmit` 无错误。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **22/22 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，退出码 0）。真实 provider 冒烟（OpenRouter Responses API，模型 `openrouter/free`，上下文窗口 200000）**3/3 场景通过**、live model 工具链 probe 通过（`report-real.json` `ok: true`，见 §10 第八轮）。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。本地测试共 **202 项**：当前环境下 201 通过 / 1 失败（失败为 `test/packaging.test.ts` 的消费者安装用例——`bun init -y` 在 Bun 1.4.5 下生成 `@types/bun: latest`，后续 `bun add <tarball>` 需要访问 registry 解析它，离线时报 `ConnectionClosed`），`tsc --noEmit` 无错误。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **22/22 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，退出码 0）。真实 provider 冒烟（OpenRouter Responses API，模型 `openrouter/free`，上下文窗口 200000）**3/3 场景通过**、live model 工具链 probe 通过（`report-real.json` `ok: true`，见 §10 第八轮）。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
 
 模块清单：`types` / `config` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 

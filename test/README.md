@@ -2,7 +2,7 @@
 
 本项目的测试分两层：
 
-1. **仓库内 vitest 套件**（`test/*.test.ts`）：快速、离线、无需凭据，覆盖纯函数、契约、真实 pi 扩展加载器/事件生命周期、锁与并发、打包。
+1. **仓库内 vitest 套件**（`test/*.test.ts`）：快速、无需真实凭据，覆盖纯函数、契约、真实 pi 扩展加载器/事件生命周期、锁与并发、打包；打包用例在 `bun init -y` 生成的消费者项目执行 `bun add <tarball>`，需要 registry 可用（Bun 1.4.5 的模板会生成 `@types/bun: latest`）。
 2. **干净容器行为测试**（`test/behavior/`）：在 Podman 里运行真实 pi CLI，用本地 stub provider 捕获原始 provider 请求体，对比 baseline pi 与加载本包后的行为。
 
 设计文档 `pi-skills-defer-设计.md` 的 §8 是契约测试清单，§8.1 是行为测试要求，§10 记录评审和验证发现。
@@ -47,7 +47,7 @@ bun run typecheck                         # tsc --noEmit
 
 - `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
 - `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
-- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第七轮。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第八轮。
 
 ## 3. 干净容器行为测试
 
@@ -104,7 +104,7 @@ podman run --rm \
 - 每次运行重建固定绝对路径的临时工作区：隔离 `HOME`、`XDG_*`、`TMPDIR` 和 `--agent-dir`，不继承父进程 `PI_*` 变量；
 - fixture 技能放在 `<agentDir>/skills`，不依赖项目信任，也不会泄漏 `~/.agents/skills`；
 - 每次 CLI 调用使用独立的 `/r/<runId>/v1` URL 和独立捕获文件；
-- 断言对象是原始请求体字节，不能先把 block 拼成字符串再自比；
+- 断言以捕获的原始请求体为真值：字节稳定场景直接比较原始请求体字节，其余场景从原始请求体解析 `system` / `tools` / 消息内容后与未修改 pi 逐内容对照，不能拿本插件 helper 的返回值自比；
 - `stub-provider.mjs` 是本地 OpenAI-compatible SSE 服务，响应普通文本与 `skills_search` / `read` 工具调用。
 
 ### probes 与已知偏差

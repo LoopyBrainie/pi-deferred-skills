@@ -25,8 +25,8 @@ const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
  * goes to stderr instead: stdout belongs to the assistant answer in print
  * mode and to the event stream in JSON mode.
  *
- * Both non-interactive modes take this path. Print mode was observed in a
- * real run; JSON mode is the same code path but has no separate run yet.
+ * Both non-interactive modes take this path; print and JSON modes are covered
+ * by the real CLI behavior tests (`command-json`).
  */
 function emit(
 	ctx: ExtensionCommandContext,

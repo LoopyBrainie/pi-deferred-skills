@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `pi-skills-defer` 是 pi（`@earendil-works/pi-coding-agent`）的扩展包：把技能目录切成两档——**default** 保留完整描述、由 pi 原生渲染（字节与 pi 单独渲染同一子集完全一致）；**deferred** 只列 name + location，模型用 `skills_search` 工具按需查描述，再用普通 `read` 工具加载。另提供 `/skills` 命令（pin / defer / unpin / list / show，TUI 下为交互选择器）。peer 范围 `>=1.9.0 <2.0.0`，全部宿主行为结论对照 pi 1.9.1 源码核验。
 
-**权威设计文档：`pi-skills-defer-设计.md`**。§1 是已核验的 pi 宿主行为事实，§5 事件接线表，§8 契约测试清单，§8.1 行为测试重建要求，§9 实现状态与待办，§10 评审修正记录（第一至第七轮）。实现或测试变更须同步该文档；涉及 pi 行为的断言以 §1 的源码核验为准，不凭记忆。
+**权威设计文档：`pi-skills-defer-设计.md`**。§1 是已核验的 pi 宿主行为事实，§5 事件接线表，§8 契约测试清单，§8.1 行为测试要求（已实现），§9 实现状态与待办，§10 评审修正记录（第一至第八轮）。实现或测试变更须同步该文档；涉及 pi 行为的断言以 §1 的源码核验为准，不凭记忆。
 
 ## 常用命令
 
@@ -26,7 +26,7 @@ bun pm pack                               # 发布 tarball（packaging 测试也
 
 ## 架构
 
-`src/index.ts` 是**唯一的有状态编排器**（事件接线、内存 store、待提交 delta、串行 flush 队列、epoch 标记、索引缓存）；其余模块全是纯函数，可独立单测。
+`src/index.ts` 是**唯一的有状态编排器**（事件接线、内存 store、待提交 delta、串行 flush 队列、epoch 标记、索引缓存）；其余模块无长生命周期状态（`store.ts` / `lock.ts` 含文件 I/O），可独立单测。
 
 一轮的数据流（`before_agent_start`）：
 `options.skills` → `catalog.classify`（档位）→ `apply.applyCatalog`（纯函数决定 sections 与过滤名单）→ index 回写 `options.skills` / `options.sections`。
@@ -57,11 +57,11 @@ bun pm pack                               # 发布 tarball（packaging 测试也
 - `packaging.test.ts`：`bun pm pack` → **精确文件 allowlist** → 空项目 `bun init` + `bun add <tarball>` → 从消费者 `node_modules` 经 pi 加载器加载。**增删 src 文件或改 `files` 字段时必须同步更新该 allowlist**。
 - `concurrency.test.ts` spawn 真实 bun 子进程 + 屏障 fixture（`test/fixtures/`）；`lock.test.ts` 确定性覆盖锁的归属安全（活持有者不被接管、释放不删他人锁等）。
 - 测试临时目录用 `mkdtempSync`（系统 tmpdir）。集中式 afterAll 清理曾引入又被 revert（56e731a → 398aa39），不要盲目重新引入。
-- **行为测试红线（设计文档 §8.1，来自已撤回的真实 provider 套件）**：默认不得依赖真实凭据与外网——用本地 HTTP stub provider，真实 provider 只作显式 opt-in 冒烟；隔离必须重定向 `HOME` 与 `XDG_*` 且不继承父进程 `PI_*` 变量（只设 `PI_CODING_AGENT_DIR` 不够，pi 还会发现 `~/.agents/skills`）；每次 CLI 调用用独立捕获文件（跨调用追加会让"字节稳定"断言退化成自比）；断言对象是**字节**，不能先把 block 拼成字符串再比。
+- **行为测试红线（设计文档 §8.1，来自已撤回的真实 provider 套件）**：默认不得依赖真实凭据与外网——用本地 HTTP stub provider，真实 provider 只作显式 opt-in 冒烟；隔离必须重定向 `HOME` 与 `XDG_*` 且不继承父进程 `PI_*` 变量（只设 `PI_CODING_AGENT_DIR` 不够，pi 还会发现 `~/.agents/skills`）；每次 CLI 调用用独立捕获文件（跨调用追加会让"字节稳定"断言退化成自比）；断言以捕获的原始请求体为真值——字节稳定场景直接比较原始请求体字节，其余场景从原始请求体解析 `system` / `tools` / 消息内容后与未修改 pi 逐内容对照，不能拿插件 helper 自比。
 - **宿主行为假设必须真实 CLI 验证**：凡结论依赖 pi 具体运行模式（print / JSON / TUI），单测 mock 会把错误假设一起固化（§10 第五轮教训：非交互模式下 `ctx.ui.notify` 落空）。
 
 ## 其它约束
 
 - 源码中的控制字符一律用转义写法（如 `\u0000` 写成六个 ASCII 字符），不嵌入原始 NUL 字节（ef5198a 的教训：`catalog.ts` 的 fingerprint 分隔符）。
 - 运行时数据在 `getAgentDir()/pi-skills-defer/`（`config.json` / `data.json` / `data.json.lock`），不在包目录内——更新包永不触碰用户数据。
-- 实现状态与待办（npm 发布、`/reload` 人工验证、真实 provider 冒烟、双版本矩阵等）以设计文档 §9 为准，本文档不重复维护状态清单。
+- 实现状态与待办（npm 发布、`/reload` 人工验证、takeover 失配的真实 CLI 运行时验证、双版本矩阵等）以设计文档 §9 为准，本文档不重复维护状态清单。

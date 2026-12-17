@@ -169,9 +169,10 @@ aliases:
 A query that contains one of these phrases always matches that skill, whatever
 the relevance score and even when it is too short to produce search tokens
 (such as a one-character trigger or skill name). The relevance threshold then
-only gates fallback matches; phrases match on whole-word boundaries, so a
-trigger `go` does not fire on the word `goal`. `triggers` and `aliases` are
-read from the skill file directly; pi itself ignores them.
+only gates fallback matches; ASCII phrases match on whole-word boundaries, so a
+trigger `go` does not fire on the word `goal`, while CJK phrases match as
+substrings. `triggers` and `aliases` are read from the skill file directly; pi
+itself ignores them.
 
 ## Development
 

@@ -46,7 +46,7 @@ export interface Config {
 	enabled: boolean;
 	/** `separate` keeps pi's native skills block and adds a namespaced section. */
 	renderMode: RenderMode;
-	/** How many skills keep their full description. `0` defers everything. */
+	/** How many skills keep their full description. `0` defers every unpinned skill; pinned default skills remain default. */
 	defaultSkillCount: number;
 	/** Days a never-used skill is protected from being buried. */
 	protectionDays: number;

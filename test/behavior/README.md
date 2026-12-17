@@ -63,8 +63,10 @@ podman secret rm pi-openrouter-manual
 - Baseline runs have an empty `settings.json`. Plugin runs register the local
   package in `settings.json`; optional helper extensions are loaded with
   `--extension` to test interactions with other extensions.
-- Assertions compare captured raw system/tool/message bytes with unmodified pi
-  output, not with values returned by the plugin's own helpers.
+- Assertions treat the captured raw request as ground truth: byte-stability
+  cases compare raw request bytes directly, and other cases parse the raw
+  request and compare system/tool/message content with unmodified pi output,
+  never with values returned by the plugin's own helpers.
 
 ## Results and probes
 
