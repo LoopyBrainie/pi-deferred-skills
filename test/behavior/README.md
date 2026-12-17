@@ -1,0 +1,61 @@
+# Clean-container behavior tests
+
+These tests run the real pi CLI inside a Podman container and compare the
+provider requests it sends with and without `pi-skills-defer`.
+
+## Build and run
+
+```bash
+podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
+mkdir -p test/behavior/artifacts
+podman run --rm \
+  -e CAPTURE_DIR=/artifacts/captures \
+  -e REPORT_PATH=/artifacts/report.json \
+  -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
+  pi-skills-defer-behavior:local
+```
+
+The image is based on `oven/bun:1` and installs
+`@earendil-works/pi-coding-agent@1.10.0` with
+`bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0`. The
+published CLI entry point has a `#!/usr/bin/env node` shebang, so the image
+replaces the generated symlink with a small wrapper that runs the same bundle
+through `bun`. The package itself is copied to `/opt/pi-skills-defer` and
+installed into `/root/.pi/agent` with `pi install`.
+
+## How the comparison works
+
+- `stub-provider.mjs` is a local OpenAI-compatible SSE server. Every pi
+  invocation uses its own `/r/<runId>/v1` URL and writes each raw request body
+  to a separate capture file before replying.
+- `run-behavior.mjs` builds a fresh isolated workspace for each case:
+  temporary `HOME`, `XDG_*`, `TMPDIR`, a fresh agent dir, and no inherited
+  `PI_*` variables. Fixture skills live in `<agentDir>/skills` so no project
+  trust or host skill directory can leak in.
+- Baseline runs have an empty `settings.json`. Plugin runs register the local
+  package in `settings.json`; optional helper extensions are loaded with
+  `--extension` to test interactions with other extensions.
+- Assertions compare captured raw system/tool/message bytes with unmodified pi
+  output, not with values returned by the plugin's own helpers.
+
+## Results and probes
+
+The core scenarios cover separate and takeover rendering, no-defer, reader
+modes, foreign-extension conflicts, search hits/triggers/misses, usage
+tracking, command output in print/JSON/RPC modes, compaction, pin/unpin and
+session-switch epochs, model switching, structural skill changes, and
+cross-run byte stability.
+
+`probes` record extra contract checks separately from the core scenarios. All
+three (L1 short queries, discovery-order rendering, and relative-path usage)
+are `strict: true` and pass on pi 1.10.0; the runner exits non-zero if any
+strict probe regresses. See `pi-skills-defer-设计.md` §8.1 and §10 for the
+current findings.
+
+Real-provider smoke runs are a separate opt-in entry (`run-real.mjs`) and are
+not part of `run-behavior.mjs`. They need an explicit runtime-injected
+credential and model selection, and must never write the key to the image,
+fixtures, artifacts, or logs. `run-with-dashscope.sh` injects the key through
+a temporary Podman secret, and `real-proxy.mjs` adds it only to the upstream
+Authorization header. See [`../README.md`](../README.md) and the design doc
+§10 for the current authorization/verification status.

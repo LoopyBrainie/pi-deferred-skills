@@ -1,0 +1,151 @@
+# 测试方法
+
+本项目的测试分两层：
+
+1. **仓库内 vitest 套件**（`test/*.test.ts`）：快速、离线、无需凭据，覆盖纯函数、契约、真实 pi 扩展加载器/事件生命周期、锁与并发、打包。
+2. **干净容器行为测试**（`test/behavior/`）：在 Podman 里运行真实 pi CLI，用本地 stub provider 捕获原始 provider 请求体，对比 baseline pi 与加载本包后的行为。
+
+设计文档 `pi-skills-defer-设计.md` 的 §8 是契约测试清单，§8.1 是行为测试要求，§10 记录评审和验证发现。
+
+## 1. 快速套件
+
+包管理器是 **bun**；没有构建步骤，pi 通过 jiti 直接加载 `src/index.ts`。
+
+```bash
+bun install
+bun run test                              # 全量 vitest run
+bun run test test/search.test.ts          # 单个文件
+bun run test test/search.test.ts -t "用例名"  # 单个用例
+bun run test:watch                        # 监听模式
+bun run typecheck                         # tsc --noEmit
+```
+
+类型检查以 `tsc --noEmit` 的退出码为准。本机 pi-lens 的 vtsls 是 push-only provider，干净文件常常报 inconclusive/timed out，不能作为失败证据。
+
+测试临时目录统一用 `mkdtempSync` 放进系统临时目录；不要在用例文件结束时统一清理（集中式 `afterAll` 清理曾引入又被 revert）。
+
+## 2. 各测试文件职责
+
+| 文件 | 主要验证内容 |
+|---|---|
+| `apply.test.ts` | `applyCatalog` 纯决策：no-op、`forceSystemPrompt`、已有 `sections.skills`、takeover 降级、工具模式下的 section 有无 |
+| `catalog.test.ts` | `classify` 的确定性分档与发现顺序、pin/名额边界、`defaultSkillCount`、墓碑、技能集指纹 |
+| `render.test.ts` | `resolveFileReadTool`、XML 转义、deferred section、takeover 精确头部/漂移样本/fail-open、notice 精确文案 |
+| `search.test.ts` | 分词、短语归一化、BM25/IDF 覆盖率、L1 触发词/技能名（含短查询与阈值绕过）、CJK、limit/阈值 |
+| `triggers.test.ts` | SKILL.md frontmatter 中 `triggers` / `aliases` 的解析 |
+| `tracker.test.ts` | `read` 工具调用到技能 usage 的归属判断（cwd 相对路径、`~`/`@`/Unicode 空格、realpath、`..` 防误归属） |
+| `store.test.ts` | `data.json` 读写、原子写、旧格式迁移、评分/衰减/保护期、delta 合并、`mergeDeltas`、pin 墓碑 |
+| `config.test.ts` | 配置默认值、非法字段回退、版本不符处理 |
+| `command.test.ts` | `/skills` 输出通道（notify/stderr、不写 stdout）、TUI 未知子命令、pin 保存失败提示 |
+| `lock.test.ts` | 排他锁、原子发布与临时文件清理、锁归属、活持有者/死进程残留、损坏/空/pid 0 锁恢复与 1 秒宽限、超时 |
+| `concurrency.test.ts` | spawn 4 个真实 bun 子进程，经屏障同时刷盘，验证 cross-process usage 相加 |
+| `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`，与 pi 自身的 section 构建器逐字节对照 |
+| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；覆盖 compact→命令、同进程 E4、禁用技能下只读命令不晋升、session_start/session_shutdown 刷盘 |
+| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist、manifest/peerDependencies、干净消费者项目安装并从 `node_modules` 加载 |
+
+### 契约测试与自证式测试
+
+- `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
+- `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第七轮。
+
+## 3. 干净容器行为测试
+
+行为测试使用 Podman，默认不依赖真实凭据或外网。
+
+### 构建镜像
+
+```bash
+podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
+```
+
+镜像基于 `oven/bun:1`，执行：
+
+```bash
+bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
+```
+
+pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。本包复制到 `/opt/pi-skills-defer`，并通过 `pi install` 配置进 `/root/.pi/agent`。
+
+### 运行核心对比测试
+
+```bash
+mkdir -p test/behavior/artifacts
+podman run --rm \
+  -e CAPTURE_DIR=/artifacts/captures \
+  -e REPORT_PATH=/artifacts/report.json \
+  -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
+  pi-skills-defer-behavior:local
+```
+
+产物写入 `test/behavior/artifacts/`（已加入 `.gitignore`）：
+
+- `report.json`：场景/probe 结果、pi 版本、捕获文件索引；
+- `captures/`：每次 CLI 调用的原始 provider 请求体。
+
+当前核心场景 22 项，覆盖：
+
+- settings 包加载与 `skills_search` 工具注册；
+- `enabled:false` 与 baseline 原始请求体逐字节一致；
+- separate 原生 `<skills>` 块与 baseline 子集逐字节一致；
+- no-defer、read/bash/无读取工具模式；
+- takeover 合并块；
+- `forceSystemPrompt`、外部扩展预置 `sections.skills` 的交互；
+- 模型切换不改变 skills section；
+- `skills_search` 命中、触发词、默认技能排除、空命中、结果只追加在消息尾部；
+- usage 成功/失败/baseDir/`/skill:`；
+- print/JSON/RPC 命令输出通道；
+- RPC `compact` 后的 epoch 重算与同会话内不自动晋升；
+- pin/unpin、session switch（`new_session` 触发 session_start epoch 并刷盘）、技能集结构变化；
+- 两次独立 CLI 调用的原始请求体逐字节一致。
+
+### 隔离与断言原则
+
+- 每次运行重建固定绝对路径的临时工作区：隔离 `HOME`、`XDG_*`、`TMPDIR` 和 `--agent-dir`，不继承父进程 `PI_*` 变量；
+- fixture 技能放在 `<agentDir>/skills`，不依赖项目信任，也不会泄漏 `~/.agents/skills`；
+- 每次 CLI 调用使用独立的 `/r/<runId>/v1` URL 和独立捕获文件；
+- 断言对象是原始请求体字节，不能先把 block 拼成字符串再自比；
+- `stub-provider.mjs` 是本地 OpenAI-compatible SSE 服务，响应普通文本与 `skills_search` / `read` 工具调用。
+
+### probes 与已知偏差
+
+`run-behavior.mjs` 除核心场景外还运行 probes，并在 `report.json` 中单列：
+
+- `strict: true` 的 probe 若发现偏差会让 runner 以非零退出码结束；
+- 非 strict probe 记录观察到的设计歧义/风险，不决定退出码。
+
+当前结果：22/22 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
+
+更细的容器测试说明见 [`behavior/README.md`](behavior/README.md)。
+
+## 4. 显式 opt-in 的真实 provider 测试
+
+默认测试绝不使用真实凭据。真实 provider 测试需要：
+
+1. 明确授权并确认 `DASHSCOPE_API_KEY` 的运行时注入方式；
+2. 选择测试模型；当前 `run-real.mjs` 默认模型为 `deepseek-v4.1-flash-1214`；
+3. 通过 `test/behavior/run-with-dashscope.sh` 运行，密钥只在 host-side wrapper 的子 shell 中读取并写入临时 Podman secret，容器内仅通过 `/run/secrets/DASHSCOPE_API_KEY` 挂载给本地录制代理，不进入镜像、fixtures、日志或命令行参数。
+
+命令（仅在授权后执行）：
+
+```bash
+test/behavior/run-with-dashscope.sh \
+  pi-skills-defer-behavior:local \
+  bun /opt/pi-skills-defer/test/behavior/run-real.mjs
+```
+
+实现文件：
+
+- `test/behavior/run-with-dashscope.sh`：从 `kdewallet` 的 `Api Keys` 文件夹读取 `DASHSCOPE_API_KEY` 条目，写入临时 Podman secret，运行后删除；
+- `test/behavior/real-proxy.mjs`：本地录制代理，pi 只接触占位 key，代理在内存中注入真实 `Authorization` 头，只保存请求体；
+- `test/behavior/run-real.mjs`：对比真实 provider 下的 baseline/plugin/disabled/稳定性，并跑真实模型工具链 probe；报告写入 `test/behavior/artifacts/report-real.json`。
+
+如果鉴权失败，只报告 HTTP 状态码与退出码，不输出响应体或密钥，也不重试明文回退。该测试尚未在本轮执行。
+
+## 5. 新增/修改测试的约定
+
+1. **测试先行**：先写失败用例（红），再改实现（绿）。
+2. **不改自比断言**：不要写“调用自己的 helper 与自己比较”的测试；行为断言必须对照未修改的 pi 输出或真实请求捕获。
+3. **新增 `src/` 文件时**同步更新 `packaging.test.ts` 的文件 allowlist。
+4. **改实现或测试时**同步 `pi-skills-defer-设计.md` 的 §8 / §8.1 / §9 / §10。
+5. 测试运行后确认 `bun run typecheck` 退出码为 0；容器行为测试结果写入 `test/behavior/artifacts/report.json` 供审计。

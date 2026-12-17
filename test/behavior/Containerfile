@@ -1,0 +1,29 @@
+FROM oven/bun:1
+
+ENV HOME=/root \
+    PI_OFFLINE=1 \
+    PI_SKIP_VERSION_CHECK=1
+
+# pi's published bin has a `#!/usr/bin/env node` shebang, but oven/bun has no
+# node. Bun runs the CLI bundle directly, so replace the generated symlink with
+# a small wrapper that invokes the same bundle through bun.
+RUN bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0 \
+ && PI_CLI="$(readlink -f /usr/local/bin/pi)" \
+ && rm /usr/local/bin/pi \
+ && printf '#!/bin/sh\nexec /usr/local/bin/bun "%s" "$@"\n' "$PI_CLI" > /usr/local/bin/pi \
+ && chmod +x /usr/local/bin/pi \
+ && pi --version
+
+WORKDIR /opt/pi-skills-defer
+
+COPY package.json README.md CHANGELOG.md LICENSE ./
+COPY src ./src
+COPY test/behavior ./test/behavior
+
+# Configure the package in the image's default agent directory as well, so a
+# bare `podman run -it <image> pi` has the extension enabled.
+RUN mkdir -p /root/.pi/agent \
+ && pi --agent-dir /root/.pi/agent install /opt/pi-skills-defer \
+ && test -f /root/.pi/agent/settings.json
+
+CMD ["bun", "/opt/pi-skills-defer/test/behavior/run-behavior.mjs"]
