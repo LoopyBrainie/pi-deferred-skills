@@ -42,10 +42,7 @@ The following skills provide specialized instructions for specific tasks.
 </skills>
 <pi_skills_deferred>                  <- added by this extension
 <available_skills>
-The skills below are listed by name only: their descriptions are withheld
-until the task looks relevant. Use the skills_search tool to see what a skill
-does, then use the read tool to load its file.
-
+The following skills are listed by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then use the read tool to load a skill's file when the task matches its description.
   <skill>
     <name>csv-tools</name>
     <location>/home/you/.pi/skills/csv-tools/SKILL.md</location>
@@ -76,12 +73,16 @@ Three inputs decide the split:
    seven days after it was first seen, so newly installed skills are not buried
    before you have had a chance to try them.
 
-The default tier holds `defaultSkillCount` skills (8 by default). Everything
-else is deferred.
+The default tier holds `defaultSkillCount` skills (8 by default). Pinned
+default skills count toward that limit; if you pin more than the limit, every
+pinned skill stays default and automatic slots drop to zero. With
+`defaultSkillCount: 0`, unpinned skills are all deferred. Everything else is
+deferred.
 
 The split is recomputed at cache epoch boundaries — the start of a session,
-after a compaction, and when you change a pin — not on every request. That is
-what keeps the rendered section stable.
+after a compaction, when you change a pin, and when the skill set changes
+structurally — not on every request. That is what keeps the rendered section
+stable.
 
 ## Commands
 
@@ -118,7 +119,7 @@ below are the defaults.
 |---|---|
 | `enabled` | Master switch. When false the extension changes nothing. |
 | `renderMode` | `separate` (default) or `takeover`. See below. |
-| `defaultSkillCount` | How many skills keep their description. `0` defers everything. |
+| `defaultSkillCount` | How many skills keep their description. `0` defers everything unpinned; pinned default skills remain default. |
 | `protectionDays` | How long a never-used skill is protected. |
 | `halfLifeDays` | Half-life of the usage decay. |
 | `triggerThreshold` | Minimum relevance for a `skills_search` hit. Lower finds more. |
@@ -126,9 +127,10 @@ below are the defaults.
 | `maxSearchResultsHardLimit` | Upper bound on search hits. |
 | `queryMaxChars` | Characters taken from a search query. |
 
-Usage data and pins live in `~/.pi/agent/pi-skills-defer/data.json`. Both files
-are written atomically. They sit in your agent directory rather than inside
-the installed package, so updating the package never touches them.
+Usage data and pins live in `~/.pi/agent/pi-skills-defer/data.json`. The plugin
+reads `config.json` from that directory and writes `data.json` atomically.
+Both files sit in your agent directory rather than inside the installed
+package, so updating the package never touches them.
 
 Two pi sessions can run at the same time. Each session keeps the changes it
 has not written yet, and merges them into the freshest copy of the file
@@ -144,8 +146,9 @@ cannot interleave.
 - `takeover` — both tiers are merged into a single `<available_skills>` block,
   with the deferred entries carrying no description. This matches the
   "everything in one list" layout of other coding agents, but it depends on
-  pi's own renderer output staying the same shape. If pi changes it, the
-  extension falls back to `separate` automatically and warns once.
+  pi's own renderer output staying the same shape: the extension validates
+  pi's exact header and anchor tags. If pi changes them, it falls back to
+  `separate` automatically and warns once.
 
 ## Skill triggers
 
@@ -164,9 +167,11 @@ aliases:
 ```
 
 A query that contains one of these phrases always matches that skill, whatever
-the relevance score. Phrases match on whole-word boundaries, so a trigger `go`
-does not fire on the word `goal`. `triggers` and `aliases` are read from the
-skill file directly; pi itself ignores them.
+the relevance score and even when it is too short to produce search tokens
+(such as a one-character trigger or skill name). The relevance threshold then
+only gates fallback matches; phrases match on whole-word boundaries, so a
+trigger `go` does not fire on the word `goal`. `triggers` and `aliases` are
+read from the skill file directly; pi itself ignores them.
 
 ## Development
 
@@ -180,6 +185,9 @@ bun pm pack         # build the publishable tarball
 The test suite covers the pure modules, checks the rendering against pi's own
 prompt builder, drives the extension through pi's real extension loader and
 event lifecycle, and packs the tarball to verify what would actually ship.
+
+Clean-container behavior tests compare real pi provider requests with and
+without the plugin under Podman; see [`test/behavior/README.md`](test/behavior/README.md).
 
 ## License
 

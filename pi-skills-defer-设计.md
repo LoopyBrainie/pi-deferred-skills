@@ -1,6 +1,6 @@
 # pi-skills-defer：Pi 延迟技能插件设计
 
-状态：设计稿 v2（未实现）
+状态：v2 已实现；截至 2026-12-17 已在干净容器内用 pi 1.10.0 做真实 CLI 行为对比（22/22 核心场景通过、3/3 probes 通过、`report.json` `ok: true`，见 §8.1 / §10 第六轮）；第六轮遗留决策已在 §10 第七轮收口，实现侧修复（原 §9 待办 7）已落地并验证。尚未完成：npm 发布、`/reload` 人工验证、真实 provider 冒烟（见 §9 待办）
 对标：`MiniMax-AI/minimax-code` 的技能目录机制 + `earendil-works/pi` 扩展 API
 分发形态：npm Pi package（`pi.extensions` 清单，jiti 直接加载 TypeScript，无需构建）
 目标宿主：pi `>=1.9.0 <2`（本设计在 pi **1.9.1** 上逐条核验）
@@ -51,8 +51,8 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 ### 1.2 提示词 section 与缓存机制（`dist/core/system-prompt.js`）
 
 - `buildSystemPromptSections(input)` 生成有序 section：`preamble`（裸文本）→ `tools` → `rules` → `docs` → `addendum` → `project_context` → `skills` → `model` → `cwd`，**最后追加自定义 section**（键名须匹配 `/^[a-z][a-z0-9_-]*$/` 且不得为 `preamble`）。
-- **自定义 section 覆盖同名内建 section**：内建 `promptSections.skills` 先写入，随后 `for (const [name, content] of Object.entries(customSections)) promptSections[name] = content;` → `sections.skills = "X"` 会覆盖 pi 的原生技能块。自定义 section 内容被包成 `<skills>\n{X}\n</skills>`，与内建形态一致。
-- **无读取工具则不渲染技能块**：`skillFileReadTool` 由 `declaredTools = selectedTools.filter(n => !hiddenTools.includes(n))` 推导：`read` → `"read"`；否则 `bash` → `"bash"`；否则若 `read`/`bash` 之一在 `selectedTools` 但被 hidden → `"indirect"`；否则 `undefined` → **完全没有 `skills` section**。
+- **自定义 section 覆盖同名内建 section**：内建 `promptSections.skills` 先写入，随后 `for (const [name, content] of Object.entries(customSections)) promptSections[name] = content;` → `sections.skills = "X"` 会覆盖 pi 的原生技能块。每个非 `preamble` section 都按自身键名包成 `<名字>\n{content}\n</名字>`（例如 `<skills>…</skills>`、`<pi_skills_deferred>…</pi_skills_deferred>`）；空字符串的自定义 section 被忽略、不产生包裹块。
+- **无读取工具（或没有可渲染技能）则不渲染技能块**：`skillFileReadTool` 由 `declaredTools = selectedTools.filter(n => !hiddenTools.includes(n))` 推导：`read` → `"read"`；否则 `bash` → `"bash"`；否则若 `read`/`bash` 之一在 `selectedTools` 但被 hidden → `"indirect"`；否则 `undefined` → **完全没有 `skills` section**。此外仅当 `skills.length > 0` 且 `formatSkillsForPrompt(...).trim()` 非空时才写入该 section。
 - `diffSystemPromptSections(previous, current)` 只对**内容变化**的 section 产出补丁，逐字节相同则返回 `undefined`（无补丁）。**这就是缓存友好原语：只要我们写出的 `skills` section 字节不变，系统前缀完全稳定。**
 - `before_agent_start` 的 `systemPromptOptions` 是 `normalizeBuildSystemPromptOptions()` 的**新拷贝**（含 `skills: input.skills.map(s => ({...s}))`），修改它不会污染 `_baseSystemPromptOptions`；本轮的修改通过 `_runSystemPromptOptions` 延续到本轮后续 turn。
 - `before_agent_start` 返回的 `{ message }` → 变成 role 为 `custom` 的会话消息，**排在用户消息之后**；多个 handler 返回的 message **全部**被收集（`emitBeforeAgentStart` 里的 `messages.push`），不会互相覆盖。
@@ -68,7 +68,7 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 | `ctx.model.contextWindow` 可用（mcode 式 token 预算可行，本期不做） | `@earendil-works/pi-ai` `Model` 类型 |
 | `getAgentDir()`、`parseFrontmatter`、`stripFrontmatter`、`parseSkillBlock`、`formatSkillsForPrompt` 均从主包导出 | `dist/index.d.ts` |
 | npm / git 包里的扩展同样由 **jiti** 加载（`dist/core/extensions/loader.js` 统一走 `jiti.import`） | 同上 |
-| 扩展包可用 import：`@earendil-works/pi-coding-agent`、`@earendil-works/pi-agent-core`、`@earendil-works/pi-ai`、`@earendil-works/pi-tui`、`typebox`；这些包**必须**声明为 `peerDependencies: "*"` 且不得打进 `dependencies` | `docs/packages.md` |
+| 扩展包可用 import：`@earendil-works/pi-coding-agent`、`@earendil-works/pi-agent-core`、`@earendil-works/pi-ai`、`@earendil-works/pi-tui`、`typebox`；这些包**必须**声明为 `peerDependencies` 且不得打进 `dependencies`（上游文档示例写 `"*"`；本包按 C8 有意收窄：pi 相关包 `>=1.9.0 <2.0.0`，`typebox` `>=1.3.0 <2.0.0`） | `docs/packages.md` + `package.json` |
 
 ### 1.4 mcode 的可迁移机制（已核对的转述）
 
@@ -80,7 +80,7 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 | 预算 | `min(floor(窗口 × 2%), 5000)` token，单条描述 ≤ 1024 码点，两个受保护技能保留完整描述 | 本插件用**固定档位数量**而非 token 预算（`defaultSkillCount`），预算模式留作后续议题（`ctx.model.contextWindow` 已可用） |
 | 冻结窗口 | 每个压缩窗口内 `<available_skills>` 字节冻结，窗口内变更走**追加的用户消息通知**（140–296 token），新通知取代旧通知 | pi 的 section diff 是等价且更强的机制；本插件的"变更"由 section 补丁承载，**不需要追加通知** |
 | 使用评分 | `useCount × 0.5^(天数/30)` 30 天半衰期；新技能有保护期 | 直接迁移 |
-| 排序 | 受保护技能最前，其余按名字排序；超预算时从字母序靠后的开始丢弃 | 本插件改为「档位内按评分排序，评分同分按 firstSeenAt、再按名字」，保证确定性 |
+| 排序 | 受保护技能最前，其余按名字排序；超预算时从字母序靠后的开始丢弃 | 评分排序（score 降序 → firstSeenAt 升序 → name 升序）**只用于自动档选取与同分决胜**；两档的渲染顺序都沿用 pi 的技能发现顺序（见 §4.1/§4.2） |
 | SKILL_REQUIRED 硬门控 | 未读技能对应工具直接报错 | 不适用（pi 无技能-工具绑定） |
 | 首轮预载 | Agent 声明的技能首轮全文注入 | 不需要（`/skill:name` 已覆盖显式路径） |
 
@@ -115,7 +115,7 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 ┌──────────────────────────────────────────────────────────────┐
 │ pi 进程 (jiti 加载本包)                                        │
 │                                                              │
-│  session_start ── 读 store + config；重置 epoch 状态          │
+│  session_start ── 读 store；重置 epoch 状态（config 在工厂读取）│
 │  session_compact ── 标记 epoch 边界（压缩后重算档位）          │
 │                                                              │
 │  before_agent_start                                            │
@@ -151,22 +151,19 @@ pi-skills-defer/
 │   ├── types.ts          # 共享类型
 │   ├── config.ts         # 配置默认值 + 校验 + 合并
 │   ├── store.ts          # data.json 读写（原子写）+ 评分
+│   ├── lock.ts           # 跨进程排他锁（原子发布 + 归属校验）
 │   ├── catalog.ts        # 档位分类 + 指纹
-│   ├── render.ts         # section 渲染（separate / takeover）
+│   ├── render.ts         # section 渲染（separate）与 notice 文案
+│   ├── takeover.ts       # takeover 合并渲染（惰性加载 pi 渲染器）
 │   ├── apply.ts          # 把分类转成对 systemPromptOptions 的改动（纯函数）
 │   ├── search.ts         # 分词 + BM25 + 触发词匹配
 │   ├── tracker.ts        # 工具调用 → 技能使用识别
-│   └── triggers.ts       # SKILL.md frontmatter 解析（triggers/aliases）
+│   ├── triggers.ts       # SKILL.md frontmatter 解析（triggers/aliases）
+│   └── command.ts        # /skills 命令与输出通道
 └── test/
-    ├── catalog.test.ts
-    ├── render.test.ts
-    ├── search.test.ts
-    ├── store.test.ts
-    ├── tracker.test.ts
-    ├── triggers.test.ts
-    ├── config.test.ts
-    ├── contract.test.ts  # 与真实 pi 的 section 构建器对照
-    └── e2e.test.ts       # 经 pi 真实扩展加载器 + 事件生命周期
+    ├── *.test.ts         # 纯模块、契约、e2e、并发、锁、打包等 vitest 文件
+    ├── fixtures/         # 并发测试用的屏障脚本等
+    └── behavior/         # 干净容器行为测试（Containerfile / stub / runner / real-proxy / run-real / extensions / README）
 ```
 
 ---
@@ -180,12 +177,12 @@ pi-skills-defer/
 判定（对每个 `disableModelInvocation !== true` 的技能）：
 
 1. **用户 pin**：`pins[name] === "default"` → default；`pins[name] === "deferred"` → deferred。**永远胜出**。
-2. **自动档**：按评分排序取前 `defaultSkillCount` 个 → default，其余 → deferred。
+2. **自动档**：自动候选（无 pin 或墓碑）按评分排序，取前 `max(0, defaultSkillCount − pinned default 数)` 个 → default，其余 → deferred。pinned default **占用名额**：default 总数上限为 `defaultSkillCount`；若 pinned default 本身已超过 `defaultSkillCount`，全部 pin 仍保留为 default，自动档名额为 0。
    - `score = max(decayedUsage, protectionBoost)`
    - `decayedUsage = useCount × 0.5^(距上次使用天数 / halfLifeDays)`，`useCount === 0` 时为 `0`
    - `protectionBoost = 1.0`，当 `useCount === 0` 且 `距首次发现天数 < protectionDays`；否则 `0`
-   - 排序键：`score` 降序 → `firstSeenAtMs` 升序 → `name` 字典序升序（**完全确定性**）
-   - `defaultSkillCount` 默认 8，可配；设为 `0` 表示全部 deferred，设为很大表示全部 default
+   - 排序键：`score` 降序 → `firstSeenAtMs` 升序 → `name` 字典序升序（**完全确定性**）。该排序只决定自动档名额归属，**不重排渲染顺序**：两档条目都按 pi 传入的技能发现顺序输出（见 §4.2），`classify` 返回的 `defaultNames`/`deferredNames` 也按发现顺序排列，使 separate 模式的原生子集块与 pi 单独渲染同一子集逐字节一致。
+   - `defaultSkillCount` 默认 8，可配；设为 `0` 时所有未 pin 技能 deferred（pinned default 仍为 default），设为很大表示全部 default
 
 **epoch 状态机**：档位不是每轮重算，而是在以下边界重算：
 
@@ -194,21 +191,22 @@ pi-skills-defer/
 | E1 | 扩展实例启动后的首次 `before_agent_start` | `session_start` 时拿不到技能列表（`systemPromptOptions` 只在 `before_agent_start` / 命令上下文可得） |
 | E2 | `session_compact` 之后的下一次 `before_agent_start` | 压缩是天然的缓存 epoch 边界，此时重算不额外破坏缓存 |
 | E3 | `/skills` 命令显式 pin / unpin | 用户显式变更，立即重算 |
-| E4 | 技能集**结构性变更**（技能名集合与上次不同） | 防止长期保留过期路径；此时允许产生一次 section 补丁 |
+| E4 | 技能集**结构性变更**（fingerprint 变化：技能名集合、`filePath` 或 `disableModelInvocation` 标记） | 防止长期保留过期路径；此时允许产生一次 section 补丁 |
 
 epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的档位），但因为档位不变、列表不变，渲染出的字节不变 → pi 的 diff 不产生补丁。
+
+命令路径（`/skills`）与 `before_agent_start` 共用 `classificationFor`：若 `epochDirty` 为真（例如刚经历 `session_compact`）、没有缓存或技能集指纹变化，**命令读取档位时也会立即重算并清除 `epochDirty`**，随后下一次 `before_agent_start` 复用同一结果，不会显示压缩前的陈旧档位。两条路径都用权威完整技能列表（含 `disableModelInvocation` 技能）计算 fingerprint；只读命令不会因列表口径不同而触发重算或推进档位。
 
 ### 4.2 渲染：两种模式
 
 #### 模式 A：`separate`（默认）
 
-- `systemPromptOptions.skills` 过滤为 **default 子集**（C2：这一步必须做，否则 pi 原生块仍含全部描述）。pi 自己渲染原生 `<skills>` section → **字节与 pi 单独渲染同一子集完全一致**。
+- `systemPromptOptions.skills` 过滤为 **default 子集**（C2：这一步必须做，否则 pi 原生块仍含全部描述）。pi 自己渲染原生 `<skills>` section → **字节与 pi 单独渲染同一子集完全一致**（条目顺序保持 pi 的发现顺序，不插入排序）。
 - 额外写 `systemPromptOptions.sections.pi_skills_deferred`：
   ```
   <pi_skills_deferred>
   <available_skills>
-    Some skills below are listed by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a name does, then use the read tool to load its file.
-
+  The following skills are listed by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then use the read tool to load a skill's file when the task matches its description.
     <skill>
       <name>pdf-tools</name>
       <location>/home/u/.pi/skills/pdf-tools/SKILL.md</location>
@@ -216,26 +214,39 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
   </available_skills>
   </pi_skills_deferred>
   ```
+- **notice 文案规范**（`render.ts` 的 `buildNotice(mode, reader)`）：文案对齐 pi 自己的 system prompt 措辞，由三段组成——
+  1. 范围句：`separate` 模式下整个块只含 deferred 技能，用 `The following skills are listed by name only`（对齐 pi 的 `The following skills …`）；`takeover` 模式块内混有 default 与 deferred，必须说 `Some skills in this list are shown by name only`，否则会被读成全块 name-only。
+  2. 中段固定：`their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then `（用 `skill` 而非 `name`，与 pi 的 skill 术语一致）。**notice 不提“deferred”等内部档位名**，只说明存在 name-only 技能且 `skills_search` 工具可用（第二轮 Q1 定稿）。
+  3. 加载句镜像 pi 的第二行引导语（`formatSkillsForPrompt`）：`read` → `use the read tool to load a skill's file when the task matches its description`；`bash` → `use bash to load a skill's file when the task matches its description`；`indirect` → `load a skill's file when the task matches its description`。
+  - 排版与 pi 一致：notice 是 `<available_skills>` 内第一行，**后面不插空行**，直接接第一条 `<skill>`。
+  - 与早期草案的差异：早期样例写作 `Some skills below … what a name does` 且插入空行。在 `separate` 模式下块内全是 name-only 技能，“Some … below” 与“全块都是”语义不符；`name` 不是行为主体；空行也不符合 pi 的块内排版——统一按本规范。`takeover` 的 `Some … in this list` 保留，因为它是唯一混排场景。
+  - 已同步（2026-12-17）：`src/render.ts`、README、行为测试与 `render.test.ts` 精确文案断言均已按本规范更新。
+- **渲染顺序**：deferred 条目同样按 `options.skills` 的发现顺序过滤输出，不按 `classify` 排序重排（见 §4.1 / §10 第七轮 #34）。
 - **约束**：
   - section 键必须命名空间化（`pi_skills_deferred`），避免与其它扩展冲突；
   - 若 pi 本身不会渲染 `skills` section（无 `read`/`bash` 读取工具），则**不写** deferred section——技能不可加载时列出它们没有意义；
   - 若 `systemPromptOptions.sections.skills` 已被其它扩展预先设置，**不碰它**（不假设那是 pi 生成的），只在旁边追加 deferred section；
-  - deferred 为空时**完全不修改任何选项**（no-op，见 §8 契约测试 1）。
+  - deferred 为空时**不修改 `options.skills`**、不写新 section（no-op，见 §8 契约测试 1）；若已有本扩展留下的陈旧 `pi_skills_deferred`，则只删除该自有键（评审 #11）。
 
 #### 模式 B：`takeover`（可选，配置 `renderMode: "takeover"`）
 
 单块合并渲染，满足"deferred 与 default 出现在同一 `<available_skills>` 块内"的需求。
 
 - 取 `formatSkillsForPrompt(defaultSkills, fileReadTool).trim()` 作为原生基底；
-- 校验锚点：`<available_skills>` 与 `</available_skills>` **各恰好出现一次**，且原生三行引导语形态符合预期；任一不符 → **fail-open**，退回模式 A 并打一次性 warning；
+- 校验锚点（任一不符或渲染器抛异常 → **fail-open**，退回模式 A 并打一次性 warning）：
+  - `<available_skills>` 与 `</available_skills>` **各恰好出现一次**，且闭合标签在开标签之后；
+  - 原生文本必须**以对应 reader 模式的精确头部开头**：pi 的三行引导语 + 空行 + `<available_skills>`（三种 reader 文本见 §1.1；校验的是硬编码的预期文本，pi 改文案即失配，正好触发 fail-open）；
+  - 拼接逻辑拆成纯函数（输入原生文本、notice、deferred 条目），单测用漂移样本覆盖失配分支；
 - 合并：在 `</available_skills>` 之前插入 deferred 的 name-only 条目（同样的 `<skill>` 标签，少 `<description>`）；
-- 引导语**只加不改**：pi 原生三行原样保留，name-only 说明作为 `<available_skills>` 内的第一行。
+- 引导语**只加不改**：pi 原生三行原样保留，name-only 说明（takeover 变体）作为 `<available_skills>` 内的第一行，其后不插空行；
+- deferred 条目顺序同样沿用 `options.skills` 的发现顺序。
+- 实现：`mergeTakeoverSection(native, deferred, fileReadTool, notice)` 是纯校验/拼接函数，`renderTakeoverSection` 负责调用 pi 渲染器；单测覆盖 read/bash/indirect 精确头部、锚点缺失/重复/顺序、渲染器异常与头部漂移样本。默认档为空（如 `defaultSkillCount: 0` 或全部 pin deferred）时 `formatSkillsForPrompt([])` 返回空串，按锚点失配 fail-open 到 separate（此时仅渲染 deferred 块）并打一次性 warning；该边界已有测试。
 
 **取舍**：模式 B 依赖 pi 输出文本的锚点稳定性，pi 升级改了格式就会失配；失配时 fail-open 到模式 A，代价只是"两个块"而非"技能消失"。
 
 ### 4.3 `skills_search` 工具（按需发现通道）
 
-注册 `skills_search`（`exposure: "direct"`，`defaultActive` 默认 true，`promptSnippet` 让它出现在 `<tools>` 的一行摘要里）。
+注册 `skills_search`（`exposure: "direct"`，`defaultActive` 默认 true，`promptSnippet` 让它出现在 `<tools>` 的一行摘要里；实现依赖 pi `registerTool` 的默认值，不重复显式写这两个字段，行为测试确认真实 CLI 中可见）。
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -245,7 +256,7 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 行为：
 1. 仅检索 **deferred** 技能（default 技能的描述已在目录里，无需重复检索）。
 2. 打分：BM25(查询, 名称 + 描述) 归一化后融合 frontmatter 触发词命中分（§4.4）。
-3. 返回 `name` / `description` / `location`，按分降序。
+3. 返回 `name` / `description` / `location`，按分降序；`description` 超过 1024 字符时截断并追加 `...`（Agent Skills 规范上限即 1024，实现保留防御性截断）。
 4. 无命中时返回明确说明（不是空数组），并提示可放宽措辞。
 5. 结果落在 tool result 里 → 有界、随对话自然淘汰，不污染系统前缀。
 
@@ -258,16 +269,16 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 
 **分词**（`search.ts`，零依赖）：
 - 归一化：小写化、全角转半角、去除标点；
-- ASCII：按非字母数字切词，长度 ≥ 2 保留；`c`/`r` 等单字母只有在原词是大写驼峰时才保留（如 `Pi`、`PDF`）；
-- CJK：字符 **bigram**（相邻两字）+ 单字（长度 ≥ 2 的词）；
+- ASCII：按非字母数字切词，长度 ≥ 2 保留；长度 > 3 且以单个 `s` 结尾（非 `ss`）时去掉词尾 `s` 做简单词干化（`tables` → `table`）；单字母只有原词为大写时才保留（如 `R`、`C`；`Pi`、`PDF` 等长度 ≥ 2 的转为小写保留）；
+- CJK：连续 CJK 字符 run 长度为 1 时保留该单字（停用词除外）；长度 ≥ 2 时输出相邻字符 **bigram**；
 - 停用词表（英文常见词 + 中文常见虚词）小而固定。
 
 **双层打分**：
 
 | 层 | 规则 | 作用 |
 |---|---|---|
-| L1 精确触发 | 查询归一化后**以完整词边界**包含该技能的任一 trigger/alias 归一化短语 | 融合分直接置 `1.0`，无条件入选 |
-| L1 技能名 | 查询归一化后以完整词边界包含技能名 | 融合分抬到 `0.9` |
+| L1 精确触发 | 查询归一化后**以完整词边界**包含该技能的任一 trigger/alias 归一化短语 | 融合分直接置 `1.0`，无条件入选（不受 threshold 过滤） |
+| L1 技能名 | 查询归一化后以完整词边界包含技能名 | 融合分抬到 `0.9`，同样无条件入选、不受 threshold 过滤 |
 | L2 相关性 | 见下 | 提供基础相关性 |
 
 **L2 的计算**（自实现，零依赖）：
@@ -278,7 +289,9 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 - 词项饱和用 BM25 的 tf 分量（含长度归一化）：`sat(t) = f / (f + k1 * (1 - b + b * |d| / avgdl))`，`k1 = 1.2`、`b = 0.75`；
 - `L2 = coverage × (0.5 + 0.5 × mean(sat))`，落在 (0, 1]。
 
-融合分 = `max(L2, L1 命中分)`。阈值 `triggerThreshold`（默认 0.6）—— **宁缺毋滥**，但 L1 命中无条件入选。
+融合分 = `max(L2, L1 命中分)`。阈值 `triggerThreshold`（默认 0.6）—— **宁缺毋滥**，只约束 L2；L1 命中无条件入选。
+
+**L1 的评估时机**：L1 在查询分词、停用词过滤与“语料中不存在词”过滤**之前**评估，因此查询全是单字符或停用词（如 `r`、`q`）时仍会走 L1；归一化为空（纯标点/空白）时 L1 不命中。L2 在无有效查询词时视为 0（只保留 L1 命中）。
 
 **词边界**：ASCII 短语必须落在词边界上，所以触发词 `go` 不会匹配 `goal`；CJK 没有词边界，按子串匹配。
 
@@ -290,15 +303,13 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 
 ### 4.5 使用统计与晋升
 
-**识别**：`tool_result` 事件中，`toolName === "read"` 且 `input.path` 命中某技能的 `filePath`（或其 `baseDir` 下的文件）→ 该技能 `useCount++`、`lastUsedAtMs = now`。`tool_result` 携带调用参数且只对真正执行的调用触发：被 block 的 read 不计入，**`isError` 为真的失败 read 也不计入**。
+**识别**：`tool_result` 事件中，`toolName === "read"` 且解析后的 `input.path` 命中某技能的 `filePath`（或其 `baseDir` 下的文件）→ 该技能 `useCount++`、`lastUsedAtMs = now`。`tool_result` handler 能拿到 `ctx.cwd`，因此先按 pi `resolveToCwd` 的最小语义解析输入路径：展开 `~`、去掉前导 `@`、规范化 Unicode 空格、相对路径相对 `ctx.cwd` 解析（绝对路径保持不变）；再对解析结果与技能 `filePath`/`baseDir` 尝试 `realpathSync`（失败回退原值）后比较：与 `filePath` 相等，或位于 `baseDir` 之下（用 `path.relative` 判定，不依赖字符串前缀；符号链接解析后同样归属）。不镜像 pi 的 macOS NFD / AM-PM 文件名变体——这类路径若仍成功 read，在普通解析下可能不计入，记录为已知边界。`tool_result` 携带调用参数且只对真正执行的调用触发：被 block 的 read 不计入，**`isError` 为真的失败 read 也不计入**。
 
 **显式点名**：`before_agent_start` 里，若 `messageType === "user"` 且 `event.prompt` 能被 pi 导出的 `parseSkillBlock` 解析，说明 pi 已把 `/skill:<name>` 展开成技能块 → 该技能 `useCount++`。用展开后的块而不是原始文本，是因为它只会在技能**真的存在**时出现（不存在的技能名 pi 不会展开，也就不会被计入）。
 
 > `input` 事件在 pi 展开技能命令之前触发，原始文本里的 `/skill:` 名字可能不存在，所以不用它做统计。
 
-**持久化**：`agent_settled`（最终边界，`agent_end` 不代表结束）+ `session_shutdown` 兜底。原子写（临时文件 + `rename`）。写之前**重新读盘并合并**，避免并发的第二个 pi 会话被整体覆盖：计数取较大值、`firstSeenAtMs` 取较小值、pin 以本地为准。
-
-**持久化时机**：`agent_settled`（最终边界，`agent_end` 不代表结束）+ `session_shutdown` 兜底。原子写（临时文件 + `rename`）。
+**持久化**：在 `agent_settled`（最终边界，`agent_end` 不代表结束）+ `session_shutdown` 兜底刷盘；文件锁内重新读盘并应用本会话增量（计数**相加**、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧、pin 按 `updatedAtMs` 后写覆盖、取消写墓碑），再临时文件 + `rename` 原子写回。完整并发规则见 §4.7。
 
 **晋升**：下一 epoch 边界按 §4.1 重算。**同一次会话内不自动晋升**——这是刻意的：档位一变就会改 section 字节 → 破坏前缀缓存。
 
@@ -307,23 +318,23 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 `pi.registerCommand("skills", …)`（pi 的技能命令是 `/skill:` 单数，无冲突）。
 
 TUI（`ctx.hasUI`）：
-- 一级选择：技能列表，每项格式 `name — [default|deferred] · 评分 1.23 · pin`；
-- 二级选择：该技能的操作项 —— `Pin to default` / `Pin to deferred` / `Clear pin (auto)` / `Show description`；
+- 一级选择：技能列表，每项格式 `name — default · score 1.23 · pin auto`（tier/pin 可为 `default`/`deferred`/`auto`）；
+- 二级选择：该技能的操作项 —— `Pin to default` / `Pin to deferred` / `Clear pin (automatic)` / `Show description`；
 - 顶部信息行：default / deferred 计数。
 
 非 UI（`ctx.hasUI === false`，print / JSON 模式）：退化为命令行子命令 `list` / `pin <name>` / `defer <name>` / `unpin <name>` / `show <name>`，输出纯文本。
 
 **输出通道**：TUI 与 RPC 模式用 `ctx.ui.notify`；pi 不注入 UI 上下文的模式（print 与 JSON）里 notify 落空，命令改为直接写 **stderr**——print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能被插件占用。
 
-> **证据状态**：print 模式已在真实运行中观察到（`/skills list` 无输出 → 修复后输出到 stderr），并有 `test/command.test.ts` 固化为单元测试（有 UI → notify；无 UI → stderr；两种情况都不写 stdout）；JSON 模式走的是同一条代码路径，但**尚未单独跑过真实运行**。
+> **证据状态**：print、JSON、RPC 三种模式均已在干净容器内通过真实 pi CLI 验证（`test/behavior/run-behavior.mjs`）：print/JSON 的命令输出只出现在 stderr、stdout 保持干净/合法 JSONL；RPC 通过 `extension_ui_request` 的 notify 通道输出；三种命令调用都不产生模型请求。`test/command.test.ts` 继续固化 notify/stderr 分支。
 
-命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。
+命令上下文可用 `ctx.getSystemPromptOptions()` 取到权威技能列表（`ExtensionCommandContext` 专有），无需依赖 `before_agent_start` 跑过。命令读取档位走与 `before_agent_start` 相同的 `classificationFor`：`epochDirty` 为真（如刚压缩）时立即重算并清除标记，不会显示压缩前的陈旧档位；display 过滤 `disableModelInvocation`，但用于 fingerprint 的分类输入保留完整列表，只读命令不会触发重算或推进档位。
 
 **此命令只改档位，不改 pi 自身的 `/skill:` 命令列表**（后者来自 resource loader，保持原样）。
 
 ### 4.7 持久化与配置
 
-**数据目录**：`join(getAgentDir(), "pi-skills-defer", "data.json")` —— 放在 agent 目录而非包目录，npm 更新不会覆盖；`getAgentDir()` 尊重 `--agent-dir` / `PI_CODING_AGENT_DIR`。
+**数据目录**：`join(getAgentDir(), "pi-skills-defer", "data.json")` —— 放在 agent 目录而非包目录，npm 更新不会覆盖；`getAgentDir()` 尊重 `--agent-dir` / `PI_CODING_AGENT_DIR`。`config.json` 在扩展工厂初始化时读取一次（`/reload` 重新加载扩展时重读）；`session_start` 只重新读取 `data.json`。
 
 `data.json`：
 ```json
@@ -338,14 +349,14 @@ TUI（`ctx.hasUI`）：
 
 **并发写入**：会话内只记录**待提交的增量**（使用次数 +1、`firstSeenAt` 时间戳、pin 变更），刷盘时：
 
-1. 取得**排他文件锁**（`open(path, "wx")` 原子创建；`read → apply → write` 全程在锁内，否则跨进程仍会丢更新）；
+1. 取得**排他文件锁**：把 `pid:token` 写入同目录唯一临时文件，再用 `linkSync(tmp, lockPath)` 原子发布（`EEXIST` 表示已被持有；临时文件在成功或失败后都清理）。锁文件从出现起就是完整内容，不存在“文件已存在但尚未写入”的空窗；
 2. 重新读盘（拿到别的会话刚写的最新状态）；
 3. 把增量**应用**上去：使用次数**相加**（不是取最大值——两个会话各记一次，结果必须是 +2）、`lastUsedAtMs` 取新、`firstSeenAtMs` 取旧；
 4. 原子写回，释放锁。
 
 pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`），所以旧会话的滞后 pin 不会把新会话取消掉的 pin 复活。相同毫秒内的冲突由刷盘顺序决定（锁保证了顺序），跨机器时钟偏差未处理。
 
-> 锁文件超过 10 秒视为残留（持有者已崩溃）并清除；获取锁最多等 5 秒。
+**锁归属与恢复**：锁内记录 `pid:token`，pid 必须为正整数（0/负 pid 视为无法解析的锁）。持有者存活用 `process.kill(pid, 0)` 判断（活着的慢持有者不会被当陈旧）；确认持有者已死后，必须**重读锁文件并比对原始字节仍是观察到的同一把锁**才清理。无法解析的锁（损坏/空/外来格式）视为异常残留：仅当 mtime 年龄超过短暂宽限（1 秒）且重读原始字节未变时才清理，避免误删旧版本并发创建窗口中的活锁。释放时也只删除 token 仍是自己的锁。获取锁最多等 5 秒，超时抛错。
 
 `config.json`（全部字段可选，缺省用内置默认值）：
 ```json
@@ -371,10 +382,10 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 | 事件 | 用途 |
 |---|---|
-| `session_start` | 读 `config.json` / `data.json`；重置 epoch 状态与索引缓存；`reason === "reload"` 时同样重置 |
+| `session_start` | 读 `data.json`（`config.json` 已在扩展工厂初始化时读取，`/reload` 重建实例时重读）；重置 epoch 状态与索引缓存；`reason === "reload"` 时同样重置 |
 | `before_agent_start` | 判定 epoch 边界 → 必要时重算档位；过滤 `opts.skills`；写 `opts.sections.pi_skills_deferred`（或 takeover 块）；识别 `/skill:` 展开的技能块 |
 | `session_compact` | 标记 epoch 边界（E2），下一轮重算档位 |
-| `tool_result` | 识别技能文件读取 → useCount++（`tool_result` 携带 `input`，且只对真正执行且未失败的调用触发） |
+| `tool_result` | 识别技能文件读取 → useCount++（`tool_result` 携带 `input` 与 `ctx.cwd`，且只对真正执行且未失败的调用触发） |
 | `agent_settled` | 持久化 usage / pins（原子写） |
 | `session_shutdown` | 兜底刷盘；清理内存索引 |
 
@@ -382,7 +393,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 ## 6. 边界与风险
 
-1. **pi 渲染格式漂移**（仅影响 `takeover`）：严格锚点校验 + fail-open 到 `separate` + 一次性 warning。`separate`（默认）不受影响。
+1. **pi 渲染格式漂移**（仅影响 `takeover`）：校验 `<available_skills>` 标签唯一 + 三行引导语精确头部匹配；失配或异常一律 fail-open 到 `separate` + 一次性 warning。`separate`（默认）不受影响。
 2. **`forceSystemPrompt` 冲突**：其它扩展整段替换系统提示词时 section 全部失效。检测到 `systemPromptOptions.forceSystemPrompt !== undefined` → 打一次性 warning 并跳过本轮所有渲染。
 3. **多扩展同改 section**：文档顺序即 handler 顺序，后写覆盖先写。本插件只在 `sections.pi_skills_deferred` 这个命名空间键上写，不碰 `sections.skills`（separate 模式），降低踩踏面。
    > **前提（已核对 pi 1.9.1 源码）**：`before_agent_start` 拿到的是 `normalizeBuildSystemPromptOptions(this._baseSystemPromptOptions)` 的**新拷贝**，而 `_baseSystemPromptOptions` 由 `_rebuildSystemPrompt()` 重建时**不带 `sections` 字段** → `normalizeBuildSystemPromptOptions` 给出 `sections: {}`。因此 `before_agent_start` 时 `sections.skills` 只可能来自**同一批次里更早的 handler**。takeover 模式据此只写“空位”，且**永不删除**已有的 `sections.skills`（不是自己的就不碰）；`pi_skills_deferred` 则是本插件命名空间下的自有键，可写可删。
@@ -418,21 +429,29 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 |---|---|---|---|---|
 | 1 | **no-defer no-op** | 无 deferred 技能时，`systemPromptOptions` 的 `skills` 与 `sections` 逐字节不变 | ✅ | `apply.test.ts` |
 | 2 | **separate 渲染** | default 条目的原生块与 pi 单独渲染同一子集逐字节一致；deferred 条目**不含** description | ✅ | `contract.test.ts` |
-| 3 | **工具模式矩阵** | `read` / `bash` / hidden→`indirect` / 无读取工具，四种下 section 的有无与引导语形态均与 pi 原生一致 | ✅ | `contract.test.ts` |
-| 4 | **已有 `sections.skills`** | 其它扩展已占用 `sections.skills` 时，takeover 不覆盖它，降级到 separate 并 warning | ✅ | `apply.test.ts` |
-| 5 | **字节稳定** | 同一输入两次运行产出的 section 逐字节相同 → pi 的 diff 无补丁 | ✅ | `contract.test.ts` / `e2e.test.ts` |
-| 6 | **包契约** | jiti 能加载发布的 TypeScript，manifest 指向真实入口 | ✅ | `e2e.test.ts` |
-| 7 | **工具可用性** | `skills_search` 能命中 deferred 技能并返回 name/description/location；无命中时给出明确说明 | ✅ | `e2e.test.ts` |
-| 8 | **使用统计** | 读取技能文件后 `data.json` 记录 useCount | ✅ | `e2e.test.ts` |
-| 9 | **epoch 边界** | pin 变更、压缩、会话切换各自产生预期的单次变更；模型切换不改变 skills section | ⏳ 待补 | — |
-| 10 | **实际请求捕获** | 用 `before_provider_request` 抓真实 provider payload：系统前缀不变，工具结果只出现在尾部 | ⏳ 待补（需重建为本地 stub provider，见 §9 待办 6） | — |
-| 11 | **takeover 失配** | 锚点缺失/重复时 fail-open 到 `separate` 并 warning；不丢技能 | ✅（渲染层）/ ⏳ 运行时 | `render.test.ts` |
+| 3 | **工具模式矩阵** | `read` / `bash` / hidden→`indirect` / 无读取工具，四种下 section 的有无与引导语形态均与 pi 原生一致 | ✅ | `contract.test.ts` / `run-behavior.mjs`（read、bash、无读取工具；hidden→indirect 仅单测层） |
+| 4 | **已有 `sections.skills`** | 其它扩展已占用 `sections.skills` 时，takeover 不覆盖它，降级到 separate 并 warning | ✅ | `apply.test.ts` / `run-behavior.mjs`（外部 helper 扩展） |
+| 5 | **字节稳定** | 同一输入两次运行产出的 section 逐字节相同 → pi 的 diff 无补丁 | ✅ | `contract.test.ts` / `e2e.test.ts` / `run-behavior.mjs`（独立 CLI 调用原始请求体逐字节相等） |
+| 6 | **包契约** | jiti 能加载发布的 TypeScript，manifest 指向真实入口 | ✅ | `e2e.test.ts` / `run-behavior.mjs`（容器 settings 包加载） |
+| 7 | **工具可用性** | `skills_search` 能命中 deferred 技能并返回 name/description/location；无命中时给出明确说明 | ✅ | `e2e.test.ts` / `run-behavior.mjs`（真实 CLI 工具轮次） |
+| 8 | **使用统计** | 读取技能文件后 `data.json` 记录 useCount | ✅ | `e2e.test.ts` / `run-behavior.mjs`（成功、失败、baseDir、`/skill:`） |
+| 9 | **epoch 边界** | pin 变更、压缩、会话切换各自产生预期的单次变更；模型切换不改变 skills section | ✅（pin/unpin、压缩、会话切换、结构变化、模型切换已用真实 CLI 行为测试；同进程 E4、`skillSetFingerprint`、compact→命令与禁用技能下只读命令不晋升由 e2e/单元测试覆盖） | `run-behavior.mjs` / `e2e.test.ts` / `catalog.test.ts` |
+| 10 | **实际请求捕获** | 抓真实 provider payload：系统前缀不变，工具结果只出现在尾部 | ✅（本地 stub provider 原始 HTTP 捕获；每次调用独立捕获文件，未使用 `before_provider_request`） | `run-behavior.mjs` |
+| 11 | **takeover 失配** | 锚点缺失/重复、三行引导语头部漂移、渲染器异常时 fail-open 到 `separate` 并 warning；不丢技能 | ✅（`mergeTakeoverSection` 精确头部/锚点/漂移/异常样本单测；apply 回退 separate + warning 单测） | `render.test.ts` / `apply.test.ts`（见 §10 第六轮 #29 / 第七轮 #38） |
 
-### 8.1 行为测试的设计要求（尚未实现）
+### 8.1 行为测试（已实现，`test/behavior/`）
 
-行为测试要验证的是**真实 pi 发给模型的请求体**，而不是本插件自己的返回值；因此它必须与契约测试并存。以下要求来自对第一版实现的自审与外部评审：
+行为测试要验证的是**真实 pi 发给模型的请求体**，而不是本插件自己的返回值；因此它必须与契约测试并存。当前实现位于 `test/behavior/`：
 
-- **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 `anthropic-messages` provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider（如 `cc-switch-mini-max`）只作为显式 opt-in 的冒烟测试。
+- `Containerfile`：基于 `oven/bun:1`，安装 `@earendil-works/pi-coding-agent@1.10.0`（固定到 `@1.10.0`，见 §10 第七轮 #40）；pi 的 bin 入口 shebang 指向 `env node`，镜像没有 node，因此用 `bun` wrapper 运行同一 CLI bundle；本包复制到 `/opt/pi-skills-defer` 并通过 `pi install` 配置到默认 agent 目录。
+- `stub-provider.mjs` / `run-behavior.mjs`：本地 OpenAI-compatible SSE stub；每次 CLI 调用使用独立 `/r/<runId>/v1` 路径与独立捕获文件；每个用例重建同一绝对路径的隔离 `HOME`、`XDG_*`、`TMPDIR`、agent 目录与技能 fixture，父进程 `PI_*` 不继承。
+- 核心场景（22 项）覆盖：settings 包加载、`enabled:false` 与 baseline 原始请求体逐字节一致、separate 原生块与 baseline 子集逐字节一致、no-defer no-op、read/bash/无读取工具模式、takeover 合并块、`forceSystemPrompt` 与外部 `sections.skills` 交互、模型切换、`skills_search` 命中/触发词/默认技能排除/空命中/结果只在尾部、usage 成功/失败/baseDir/`/skill:`、print/JSON/RPC 命令输出通道、RPC `compact` 后的 epoch 重算与同会话不自动晋升、pin/unpin、session switch（`new_session` 的 session_start epoch 与刷盘）、结构变化、跨独立 CLI 调用字节稳定。
+- 运行方式：`podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .`，再 `podman run --rm -e CAPTURE_DIR=/artifacts/captures -e REPORT_PATH=/artifacts/report.json -v "$PWD/test/behavior/artifacts:/artifacts:Z" pi-skills-defer-behavior:local`。
+- 当前结果（2026-12-17，pi 1.10.0）：**22/22 核心场景通过**；3 个 probe（L1 短查询、发现顺序、相对路径 usage）均以 `strict: true` 通过，`report.json` `ok: true`，退出码 0。
+
+以下设计要求保持有效；实现已按这些要求组织：
+
+- **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider 只作为显式 opt-in 的冒烟测试（需运行时注入凭据，尚未执行）。
 - **隔离必须完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 还会发现 `~/.agents/skills`；因此 `HOME` 与 `XDG_*` 都要重定向，并且父进程的 `PI_*` 变量不得继承。
 - **不得自比**：每次 CLI 调用用独立的捕获文件，否则“两次运行字节一致”的断言会拿第一次的记录与第一次比较，恒真。
 - **断言对象是字节**：`system` / `tools` / 消息前缀必须逐字节比对，不能先把 block 拼接成字符串再比。
@@ -441,18 +460,18 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。测试 **156 项全绿**，`tsc --noEmit` 无错误。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。本地测试 **202 项全绿**，`tsc --noEmit` 无错误。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **22/22 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，退出码 0）。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
 
 模块清单：`types` / `config` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 
-**待办**：
+**待办**（仅剩需要外部资源或人工验证的项）：
 
 1. npm 发布（`npm publish`），确认 `pi install npm:pi-skills-defer` 可用。
 2. `/reload` 热生效的人工验证。
-3. takeover 模式的运行时失配路径：渲染层已有单元测试，运行时降级尚未人为触发。
-4. 检索命中率指标（无计数器实现）。
-5. epoch 边界矩阵（pin 变更、压缩、会话切换）的自动化测试——行为已实现，尚无覆盖。
-6. **行为测试套件重建**：第一版（真实 provider + 复制本机 `models.json`）已撤回——它依赖真实凭据与外网，且“字节稳定”用例因捕获文件跨调用追加而变成自比。重建方案见 §8.1：默认用本地 stub provider，`cc-switch-mini-max` 保留为显式 opt-in 的冒烟测试。
+3. takeover 失配的真实 CLI 运行时验证：精确头部校验、纯函数漂移样本与异常回退已单测覆盖；真实 CLI 下触发降级的运行时验证尚未执行。
+4. 真实 provider 的显式 opt-in 冒烟测试尚未执行——`test/behavior/run-real.mjs` 已默认模型 `deepseek-v4.1-flash-1214`，需要运行时注入 `DASHSCOPE_API_KEY`（密钥不得写入镜像/文件/日志）。
+5. 1.9.1 / 1.10.0 双版本矩阵（§10 #40 留作后续）；当前 devDependencies 为 1.9.1、行为容器固定为 1.10.0。
+6. 检索命中率指标已定不在插件实现范围（不加运行时或持久化计数器）；测试 `skills_search` 时如需度量，在 test 内做非侵入统计。
 
 > **诊断环境的坑**：本机 pi-lens 的 TypeScript 语言服务器是 `vtsls`（全局 `~/.pi-lens/config.json` 里的 `lsp.serverOverrides.typescript.command = ["vtsls","--stdio"]`）。它是 **push-only** provider（`advertised=false`），所以：
 >
@@ -511,9 +530,59 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 | # | 缺陷 | 处理 |
 |---|---|---|
-| 24 | `/skills` 命令在 **print / JSON 模式下完全静默**。设计假设“无 UI 时退化为命令行输出”，但 pi 在非交互模式下根本不注入 UI 上下文（`bindings.uiContext` 为 `undefined`），`ctx.ui.notify` 落到空实现；`ctx.hasUI` 只在 TUI 与 RPC 模式为真 | 新增 `emit()`：`ctx.hasUI` 为真时用 `ctx.ui.notify`，否则直接写 **stderr**（print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能污染）。**此修正保留**，它是产品行为修复，不属于被撤回的测试脚手架；并补 `test/command.test.ts` 固化“有 UI → notify / 无 UI → stderr / 不写 stdout”。print 模式已有真实运行证据，JSON 模式走同一代码路径但尚未单独实跑 |
+| 24 | `/skills` 命令在 **print / JSON 模式下完全静默**。设计假设“无 UI 时退化为命令行输出”，但 pi 在非交互模式下根本不注入 UI 上下文（`bindings.uiContext` 为 `undefined`），`ctx.ui.notify` 落到空实现；`ctx.hasUI` 只在 TUI 与 RPC 模式为真 | 新增 `emit()`：`ctx.hasUI` 为真时用 `ctx.ui.notify`，否则直接写 **stderr**（print 模式的 stdout 是答案通道，JSON 模式的 stdout 是事件流，两者都不能污染）。**此修正保留**，它是产品行为修复，不属于被撤回的测试脚手架；并补 `test/command.test.ts` 固化“有 UI → notify / 无 UI → stderr / 不写 stdout”。print 模式已有真实运行证据；JSON 模式在第六轮行为测试中由 `command-json` 场景实际覆盖 |
 | 25 | 行为测试的**隔离并不完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 仍会从 `~/.agents/skills` 发现技能（用户的真实技能混进了被测目录） | 已写入 §8.1 作为重建时的硬要求：`HOME` 与 `XDG_*` 一并重定向，父进程的 `PI_*` 变量不得继承 |
 
 > **方法论**：第 24 条属于“**假设宿主行为**”而非“实现写错”。凡是结论依赖 pi 具体运行模式的断言，都必须放到真实 CLI 里跑一次——单测里的 mock 会把错误假设一起固化下来。
 >
 > 另一条教训：第 25 条与撤回理由指向同一个问题——**测试装置自身必须先被审视**。一个会自比的断言比没有断言更危险，它会让绿色的测试报告掩盖未覆盖的行为。
+
+### 第六轮：干净容器内的真实 CLI 行为验证（2026-12-17，pi 1.10.0）
+
+在基于 `oven/bun:1` 的 Podman 镜像中安装 pi 1.10.0（仓库 `devDependencies` 仍为 1.9.1；已核对 §1 涉及的 `system-prompt.js` / `skills.js` / `runner.js` 在 1.9.1 与 1.10.0 间无行为差异），把本包配置进独立 agent 目录，用本地 OpenAI-compatible SSE stub 捕获真实 CLI 发出的原始请求体。第六轮当时 **21/21 核心场景通过**（清单见 §8.1）；以下 probe / 审查发现在第七轮决策后已按测试先行修复并验证（状态见各行），当前行为测试为 **22/22 场景 + 3/3 probes（strict）通过**：
+
+| # | 发现 | 证据与影响 | 状态 |
+|---|---|---|---|
+| 26 | **L1 短查询被提前返回绕过**：`search.ts` 在 `queryTokens.length === 0` 时直接返回 `[]`，没有执行 L1 技能名/触发词检查 | 真实 CLI probe：单品名 `r` 的查询 `r`、单字符触发词 `q` 的查询 `q` 均返回 `No deferred skill matched`；违反 §4.4 “L1 无条件入选” | ✅ 已实现（第七轮 #39）：L1 在分词门控前评估，trigger 1.0 / 技能名 0.9 均绕过 threshold；单测与 strict probe 通过 |
+| 27 | **deferred 渲染顺序不等于 `classify` 顺序**：渲染按 pi 传入的技能发现顺序过滤，而非 score 降序 → firstSeenAt → name | probe 期望 `zzz, mmm, aaa`，实际 `mmm, zzz, aaa`；§1.4/§4.1 的“档位内按评分排序”与 §4.2 原生字节一致存在解释冲突，需先定契约 | ✅ 已实现（第七轮 #34）：两档都按 pi 发现顺序渲染，评分排序仅用于选档；ordering probe 改为对照 baseline 发现顺序并通过；`classify` 的名单数组亦按发现顺序输出 |
+| 28 | **相对路径读取不计 usage**：pi `read` 工具支持相对路径并按 `ctx.cwd` 解析，但 `tracker.ts` 用原始 `input.path` 字符串匹配 `filePath`/`baseDir` | 真实 CLI probe 读取 `../agent/skills/gamma/SKILL.md` 成功，`useCount` 仍为 0；与 §4.5 的“命中 filePath/baseDir”语义不符 | ✅ 已实现（第七轮 #36）：`tool_result` 用 `ctx.cwd` 解析 + `realpathSync` + `path.relative`；单测与 relative probe 通过 |
+| 29 | **takeover 锚点校验不完整**：`takeover.ts` 只检查 `<available_skills>`/`</available_skills>` 各出现一次，未校验 §4.2/§6.1 要求的原生三行引导语形态 | 当前 pi 1.10.0 输出仍匹配，但 pi 升级改文案时会静默拼接而非 fail-open；渲染层单测未覆盖该分支 | ✅ 已实现（第七轮 #38）：`mergeTakeoverSection` 按 reader 精确校验头部与锚点，漂移/异常样本单测覆盖，失配 fail-open |
+| 30 | **损坏/空锁文件不可恢复**：`readLockInfo` 解析失败返回 `undefined`，清理逻辑只在解析到死亡 pid 时触发 | 残留空/坏 `data.json.lock` 会让后续刷盘持续等 5 秒后超时且永不自动清理；§4.7 的“残留锁可清除”只对合法格式成立 | ✅ 已实现（第七轮 #37）：临时文件写好后 `linkSync` 原子发布；损坏/空锁按 mtime 1 秒宽限重读字节确认后清理；pid ≤ 0 视为无效 |
+| 31 | **pin 名额语义**：`defaultSkillCount=2` 且 `pin gamma default` 时，default 总数仍为 2（alpha、gamma），beta 被挤出；`defaultSkillCount=0` + pin default 仍保留 pinned 技能 | 设计 §4.1 未明说 pinned default 是否占用名额；行为测试已按当前实现固定该语义，需产品确认并写入契约 | ✅ 已定（第七轮 #35）：pinned default 占用 `defaultSkillCount` 名额；已补 `defaultSkillCount=0` 与超额 pin 单测 |
+| 32 | **文档 notice 样例与实现不一致**：§4.2 样例为 “Some skills below … what a name does” 且带空行；`src/render.ts`/README 为 “The skills below … what a skill does” 且无空行 | 第六轮当时行为测试按旧实现文案断言，已在 §4.2 加注；后续统一 | ✅ 已同步（第七轮 #41/#44）：render.ts、README、行为/单测断言均按 §4.2 规范更新 |
+| 33 | **测试宿主版本**：容器 CLI 通过未固定版本的 `bun install -g` 得到 pi 1.10.0，仓库单测/契约测试加载 1.9.1 | §1 涉及的核心文件一致；后续若改契约测试或严格锁定行为，建议固定版本或做 1.9.1/1.10.0 双版本矩阵 | ✅ 已固定（第七轮 #40）：Containerfile 固定 `@earendil-works/pi-coding-agent@1.10.0`；devDependencies 保持 1.9.1 作为下界；镜像已重建验证 |
+
+### 第七轮：第六轮遗留决策收口（2026-12-17，grilling）
+
+| # | 议题 | 决定与理由 |
+|---|---|---|
+| 34 | 渲染顺序（#27） | 两档都按 pi 发现顺序渲染；`classify` 的 score→firstSeenAt→name 排序只用于选档与同分决胜。这样 separate 原生子集与 pi 单独渲染同一子集逐字节一致，字节稳定来自“同一发现顺序 + 同一档位”，不靠重排。 |
+| 35 | pin 名额语义（#31） | pinned default **占用** `defaultSkillCount` 名额（维持现行实现与行为测试）；pins 超过名额时全部 pin 保留、自动档名额为 0；`defaultSkillCount: 0` 时未 pin 技能全 deferred，pinned default 仍保留。 |
+| 36 | 相对路径 usage（#28） | `tool_result` handler 用 `ctx.cwd` 按 pi `resolveToCwd` 最小语义解析输入路径（`~`、前导 `@`、Unicode 空格、绝对/相对），两侧 `realpathSync`（失败回退原值）规范化，`filePath` 相等或 `path.relative` 判定位于 `baseDir` 内才计数；不镜像 macOS NFD/AM-PM 变体。 |
+| 37 | 锁创建与损坏锁恢复（#30） | 锁改为同目录唯一临时文件写入 `pid:token` 后 `linkSync` 原子发布（`EEXIST` 即被占用），锁文件不再出现空内容窗口；无法解析的锁在 mtime 超过 1 秒宽限且重读原始字节未变时清理；持有者存活判断、token 归属校验、最多等 5 秒不变。 |
+| 38 | takeover 锚点校验（#29） | 校验标签唯一且闭合顺序正确，并硬编码比对对应 reader 模式（read/bash/indirect）的三行引导语精确头部（含空行与 `<available_skills>`）；任一不符或异常 fail-open 到 separate 并打一次性 warning。拼接拆为纯函数，单测用漂移样本覆盖。 |
+| 39 | L1 契约（#26） | L1 在查询分词与语料词过滤之前评估；trigger 置 1.0、技能名抬到 0.9，二者无条件入选且不受 `triggerThreshold` 过滤；threshold 只约束 L2。归一化为空的查询不命中 L1。 |
+| 40 | 宿主版本（#33） | Containerfile 固定 `@earendil-works/pi-coding-agent@1.10.0` 保证行为测试可复现；仓库 devDependencies 保持 1.9.1 作为声明区间 `>=1.9.0 <2.0.0` 的下界；双版本矩阵留作后续。 |
+| 41 | notice 文案（#32） | 对齐 pi 自身 system prompt 措辞：范围句 separate 用 `The following skills are listed by name only`、takeover 用 `Some skills in this list are shown by name only`（仅混排场景才用 Some）；中段固定 `… what a skill does …`；加载句逐字镜像 pi 第二行引导语（read/bash/indirect 三变体）；notice 后不插空行。规范见 §4.2。 |
+| 42 | 命令陈旧性（§9 待办 5） | `classificationFor` 同时检查 `epochDirty`；命令读取档位时立即重算并清除标记，下一次 `before_agent_start` 复用同一结果；补同进程 E4 与 compact→命令测试。 |
+| 43 | 文档同步（Q10） | 按已定契约修正 §4.5 重复段落的并发合并语义（计数相加、pin 按 `updatedAtMs`）、§4.7 的“10 秒残留锁”旧规则（改归属 + 存活判断）、§3 包结构树、§1.2 自定义 section 包装说明、§1.3 peerDependencies 表述。 |
+| 44 | notice 定稿（第二轮 Q1） | 文案不提 “deferred” 等内部档位名，只说明有 name-only 技能且 `skills_search` 工具可用；同意采用 pi 的 `The following skills …` 句式与第二行加载句（§4.2 规范）。 |
+| 45 | 原生提示词修改（第二轮 Q2） | 确认不修改 pi 原生技能块/提示词文本；说明只放在自有 deferred section（takeover 是可选合并模式）。 |
+| 46 | 检索命中率指标（第二轮 Q3） | 不在插件实现范围（不新增运行时或持久化计数器）；测试需要时在 test 内做非侵入统计。 |
+| 47 | 实施时机（第二轮 Q4） | 原决定：先更新设计文档，实现修复留给后续按 §9 待办 7 执行；2026-12-17 已按该待办完成全部实现与验证（见 §9）。 |
+
+---
+
+## 11. 原始构想对照（输入参考 vs 现行设计）
+
+最初的构想作为方向参考保留；以下按 pi 1.9.1/1.10.0 的实际行为核验后，说明现行设计的对应与调整：
+
+| 原始构想 | 现行设计 | 调整原因 |
+|---|---|---|
+| 维护 BM25/关键词索引，上下文相近时用 `<system-availability-update>` 推送 deferred 技能描述 | 改为 `skills_search` 工具按需拉取（C3），索引仍是零依赖内存 BM25 + L1 触发词 | 推送的描述无法从上下文撤回（TTL 只是语义）；多扩展 message 合并语义未核验；工具结果落在前缀之后、天然有界。推送时代的触发策略（累计变化阈值、sticky N 轮、每次 1–3 个、误召回降权）随之不再适用；阈值与 limit（默认 3、上限 8）保留在检索结果里 |
+| default/deferred 两档 + slash 命令列表 + pin | `/skills` 命令（TUI 选择器 + 非 UI 子命令）、pin/defer/unpin 持久化 | 与原始构想一致，补了跨进程持久化与输出通道处理 |
+| 使用频率评分 `useCount × 0.5^(天数/30)` + 7 天新技能保护 | §4.1 评分公式与保护期；epoch 边界重算档位 | 与原始构想一致；增加 epoch 冻结以保护前缀缓存 |
+| default 技能按 pi 原设计渲染进 `<available_skills>`，不做任何改动 | separate 模式原样调用 pi 渲染器（过滤为 default 子集），字节与 pi 单独渲染该子集一致 | 保留原意；pi 在 1.9.1 没有“预算不足截断/降级”机制，`formatSkillsForPrompt` 全量渲染所有技能、无预算提示语，因此原构想中“修改 pi 默认预算提示语”没有对应实现对象 |
+| deferred 技能在 `<available_skills>` 内只写名字 | deferred 技能渲染到独立 section `pi_skills_deferred`（内含 `<available_skills>` 的 name-only 条目）；takeover 可选模式才合并进同一块 | 改写 pi 原生 `<available_skills>` 需解析文本锚点，升级易漂移；独立 section 让 pi 继续拥有原生块，且 deferred 块有自有 notice（文案见 §4.2） |
+| 不改变 pi 加载 skills 的方式与 slash 目录，只改 `<preloaded-skill>` 块 | pi 实际没有 skill 工具、没有 `<preloaded-skill>` 块；技能通过 `read` 读取 `SKILL.md`，`/skill:name` 展开为技能块（`parseSkillBlock`）。插件保持 `read` 加载路径与 `/skill:` 行为不变 | 按 pi 实际 API 修正；“原样保留加载路径”的原意不变 |
+| 用 FTS5/BM25 过描述文本 | 自实现轻量 BM25（IDF 覆盖 × 词项饱和）与 CJK bigram，零运行时依赖 | 避免 SQLite 依赖与持久索引；技能语料很小，内存重建成本可忽略，且便于单测确定性 |
