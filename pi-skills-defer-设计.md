@@ -1,6 +1,6 @@
 # pi-skills-defer：Pi 延迟技能插件设计
 
-状态：v2 已实现；截至 2026-12-17 已在干净容器内用 pi 1.10.0 做真实 CLI 行为对比（22/22 核心场景通过、3/3 probes 通过、`report.json` `ok: true`，见 §8.1 / §10 第六轮）；第六轮遗留决策已在 §10 第七轮收口，实现侧修复（原 §9 待办 7）已落地并验证。尚未完成：npm 发布、`/reload` 人工验证、真实 provider 冒烟（见 §9 待办）
+状态：v2 已实现；截至 2026-12-17 已在干净容器内用 pi 1.10.0 做真实 CLI 行为对比（22/22 核心场景通过、3/3 probes 通过、`report.json` `ok: true`，见 §8.1 / §10 第六轮）；第六轮遗留决策已在 §10 第七轮收口，实现侧修复（原 §9 待办 7）已落地并验证；真实 provider 冒烟已在 OpenRouter Responses API（模型 `openrouter/free`，上下文窗口 200000）上通过（3/3 场景 + 实时工具链 probe，`report-real.json` `ok: true`，见 §10 第八轮）。尚未完成：npm 发布、`/reload` 人工验证、takeover 失配的真实 CLI 运行时验证、1.9.1/1.10.0 双版本矩阵（见 §9）
 对标：`MiniMax-AI/minimax-code` 的技能目录机制 + `earendil-works/pi` 扩展 API
 分发形态：npm Pi package（`pi.extensions` 清单，jiti 直接加载 TypeScript，无需构建）
 目标宿主：pi `>=1.9.0 <2`（本设计在 pi **1.9.1** 上逐条核验）
@@ -443,7 +443,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 行为测试要验证的是**真实 pi 发给模型的请求体**，而不是本插件自己的返回值；因此它必须与契约测试并存。当前实现位于 `test/behavior/`：
 
-- `Containerfile`：基于 `oven/bun:1`，安装 `@earendil-works/pi-coding-agent@1.10.0`（固定到 `@1.10.0`，见 §10 第七轮 #40）；pi 的 bin 入口 shebang 指向 `env node`，镜像没有 node，因此用 `bun` wrapper 运行同一 CLI bundle；本包复制到 `/opt/pi-skills-defer` 并通过 `pi install` 配置到默认 agent 目录。
+- `Containerfile`：基于 `oven/bun:1`，按更新频率分层：先安装 git 并用 `bunx skills add affaan-m/ECC --global --agent pi ...` 把 ECC 技能安装到 `/root/.agents/skills`（当前 331 个），再固定安装 `@earendil-works/pi-coding-agent@1.10.0`（见 §10 第七轮 #40）；pi 的 bin 入口 shebang 指向 `env node`，镜像没有 node，因此用 `bun` wrapper 运行同一 CLI bundle；本包复制到 `/opt/pi-skills-defer` 并通过 `pi install` 配置到默认 agent 目录，同时写入 OpenRouter Responses provider（`openrouter/free`，上下文 200000，密钥运行时由 `OPENROUTER_API_KEY` 注入）供交互式手动测试。行为测试仍使用隔离 `HOME`/agent 目录，不会读取镜像内置的全局技能。
 - `stub-provider.mjs` / `run-behavior.mjs`：本地 OpenAI-compatible SSE stub；每次 CLI 调用使用独立 `/r/<runId>/v1` 路径与独立捕获文件；每个用例重建同一绝对路径的隔离 `HOME`、`XDG_*`、`TMPDIR`、agent 目录与技能 fixture，父进程 `PI_*` 不继承。
 - 核心场景（22 项）覆盖：settings 包加载、`enabled:false` 与 baseline 原始请求体逐字节一致、separate 原生块与 baseline 子集逐字节一致、no-defer no-op、read/bash/无读取工具模式、takeover 合并块、`forceSystemPrompt` 与外部 `sections.skills` 交互、模型切换、`skills_search` 命中/触发词/默认技能排除/空命中/结果只在尾部、usage 成功/失败/baseDir/`/skill:`、print/JSON/RPC 命令输出通道、RPC `compact` 后的 epoch 重算与同会话不自动晋升、pin/unpin、session switch（`new_session` 的 session_start epoch 与刷盘）、结构变化、跨独立 CLI 调用字节稳定。
 - 运行方式：`podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .`，再 `podman run --rm -e CAPTURE_DIR=/artifacts/captures -e REPORT_PATH=/artifacts/report.json -v "$PWD/test/behavior/artifacts:/artifacts:Z" pi-skills-defer-behavior:local`。
@@ -451,7 +451,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 以下设计要求保持有效；实现已按这些要求组织：
 
-- **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider 只作为显式 opt-in 的冒烟测试（需运行时注入凭据，尚未执行）。
+- **默认不得依赖真实凭据与外网**：用本地 HTTP server 冒充 provider，确定性返回普通回答、`skills_search` 工具调用与 `read` 工具调用；真实 provider 只作为显式 opt-in 的冒烟测试（已用运行时注入凭据与 OpenRouter Responses API 执行，见 §10 第八轮）。
 - **隔离必须完整**：`PI_CODING_AGENT_DIR` 只覆盖 agent 目录，pi 还会发现 `~/.agents/skills`；因此 `HOME` 与 `XDG_*` 都要重定向，并且父进程的 `PI_*` 变量不得继承。
 - **不得自比**：每次 CLI 调用用独立的捕获文件，否则“两次运行字节一致”的断言会拿第一次的记录与第一次比较，恒真。
 - **断言对象是字节**：`system` / `tools` / 消息前缀必须逐字节比对，不能先把 block 拼接成字符串再比。
@@ -460,7 +460,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。本地测试 **202 项全绿**，`tsc --noEmit` 无错误。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **22/22 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，退出码 0）。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试。本地测试 **202 项全绿**，`tsc --noEmit` 无错误。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **22/22 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，退出码 0）。真实 provider 冒烟（OpenRouter Responses API，模型 `openrouter/free`，上下文窗口 200000）**3/3 场景通过**、live model 工具链 probe 通过（`report-real.json` `ok: true`，见 §10 第八轮）。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
 
 模块清单：`types` / `config` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `command` / `index`。
 
@@ -469,7 +469,7 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 1. npm 发布（`npm publish`），确认 `pi install npm:pi-skills-defer` 可用。
 2. `/reload` 热生效的人工验证。
 3. takeover 失配的真实 CLI 运行时验证：精确头部校验、纯函数漂移样本与异常回退已单测覆盖；真实 CLI 下触发降级的运行时验证尚未执行。
-4. 真实 provider 的显式 opt-in 冒烟测试尚未执行——`test/behavior/run-real.mjs` 已默认模型 `deepseek-v4.1-flash-1214`，需要运行时注入 `DASHSCOPE_API_KEY`（密钥不得写入镜像/文件/日志）。
+4. ~~真实 provider 的显式 opt-in 冒烟测试~~ 已完成（2026-12-17）：`test/behavior/run-real.mjs` 默认模型 `openrouter/free`（上下文窗口 200000），经 `test/behavior/run-with-openrouter.sh` 运行时注入 `OPENROUTER_API_KEY`（环境变量或 kdewallet），通过 OpenRouter Responses API（`https://openrouter.ai/api/v1/responses`）执行；结果见 §10 第八轮。
 5. 1.9.1 / 1.10.0 双版本矩阵（§10 #40 留作后续）；当前 devDependencies 为 1.9.1、行为容器固定为 1.10.0。
 6. 检索命中率指标已定不在插件实现范围（不加运行时或持久化计数器）；测试 `skills_search` 时如需度量，在 test 内做非侵入统计。
 
@@ -570,6 +570,15 @@ pin 按 `updatedAtMs` **后写覆盖**；取消 pin 写墓碑（`tier: null`）�
 | 45 | 原生提示词修改（第二轮 Q2） | 确认不修改 pi 原生技能块/提示词文本；说明只放在自有 deferred section（takeover 是可选合并模式）。 |
 | 46 | 检索命中率指标（第二轮 Q3） | 不在插件实现范围（不新增运行时或持久化计数器）；测试需要时在 test 内做非侵入统计。 |
 | 47 | 实施时机（第二轮 Q4） | 原决定：先更新设计文档，实现修复留给后续按 §9 待办 7 执行；2026-12-17 已按该待办完成全部实现与验证（见 §9）。 |
+
+### 第八轮：真实 provider 冒烟（2026-12-17，OpenRouter Responses API）
+
+按 `test/README.md` 执行第一轮完整测试：仓库 vitest 202/202 通过、`tsc --noEmit` 退出码 0；干净容器核心行为 22/22 场景 + 3/3 strict probes 通过。真实 provider 冒烟改用 OpenRouter Responses API（端点 `https://openrouter.ai/api/v1/responses`，模型 `openrouter/free`，上下文窗口 200000，`api: "openai-responses"`）：`run-real.mjs` 3/3 场景通过、live model 工具链 probe 通过，`report-real.json` `ok: true`。
+
+| # | 发现 | 证据与处理 |
+|---|---|---|
+| 48 | **Responses API 的 `prompt_cache_key` 每次进程随机**：首轮真实冒烟中 disabled 逐字节一致与独立 CLI 稳定两个场景失败；捕获 diff 确认唯一差异是 `prompt_cache_key`（pi 把随机 per-process session id 写入该字段），插件行为本身无偏差 | 测试模型配置 `compat.promptCacheKeyMode = "disabled"`（`run-real.mjs`）后 3/3 通过；同步将真实 provider 夹具从 DashScope Chat Completions 切到 OpenRouter Responses API（`run-with-openrouter.sh` 读取 `OPENROUTER_API_KEY`，容器内仅挂载临时 Podman secret）。 |
+| 49 | **真实模型工具链验证**：`openrouter/free` 经 `skills_search("blue-green cutover")` 命中 deferred `gamma`（返回 description/location），再 `read` 加载 `SKILL.md`，`data.json` 记录 usage；工具轮次的 system 前缀保持不变 | `report-real.json` probe pass；原始捕获见 `test/behavior/artifacts/real-captures/real-07-*`；与 §4.3/§4.5 预期一致，未发现插件偏差。 |
 
 ---
 

@@ -15,13 +15,41 @@ podman run --rm \
   pi-skills-defer-behavior:local
 ```
 
-The image is based on `oven/bun:1` and installs
-`@earendil-works/pi-coding-agent@1.10.0` with
+The image is based on `oven/bun:1`. It first installs `git` and 331 global
+skills from `affaan-m/ECC` into `/root/.agents/skills` with `bunx skills add`
+(kept above the pi layer because skills change less often than pi), then
+installs `@earendil-works/pi-coding-agent@1.10.0` with
 `bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0`. The
 published CLI entry point has a `#!/usr/bin/env node` shebang, so the image
 replaces the generated symlink with a small wrapper that runs the same bundle
 through `bun`. The package itself is copied to `/opt/pi-skills-defer` and
-installed into `/root/.pi/agent` with `pi install`.
+installed into `/root/.pi/agent` with `pi install`; `models.json` configures
+the `openrouter-free` Responses provider (`openrouter/free`, context window
+200000, key from `$OPENROUTER_API_KEY`) and the default model.
+
+## Interactive manual test
+
+The baked image is ready for an interactive TUI session with the plugin and
+global ECC skills. Mount a workspace and the plugin data directory (so
+`config.json` / `data.json` survive and can be inspected), and inject
+`OPENROUTER_API_KEY` through a temporary Podman secret:
+
+```bash
+mkdir -p test/behavior/artifacts/manual-workspace test/behavior/artifacts/manual-data
+KEY="$(kwallet-query -f "Api Keys" -r "OPENROUTER_API_KEY" kdewallet)"
+printf '%s' "$KEY" | podman secret create pi-openrouter-manual -
+unset KEY
+
+podman run --rm -it --network host \
+  --secret pi-openrouter-manual,target=/run/secrets/OPENROUTER_API_KEY \
+  -v "$PWD/test/behavior/artifacts/manual-workspace:/workspace:Z" \
+  -v "$PWD/test/behavior/artifacts/manual-data:/root/.pi/agent/pi-skills-defer:Z" \
+  -w /workspace \
+  pi-skills-defer-behavior:local \
+  sh -c 'export OPENROUTER_API_KEY="$(cat /run/secrets/OPENROUTER_API_KEY)"; exec pi "$@"' sh
+
+podman secret rm pi-openrouter-manual
+```
 
 ## How the comparison works
 
@@ -52,10 +80,13 @@ are `strict: true` and pass on pi 1.10.0; the runner exits non-zero if any
 strict probe regresses. See `pi-skills-defer-设计.md` §8.1 and §10 for the
 current findings.
 
-Real-provider smoke runs are a separate opt-in entry (`run-real.mjs`) and are
-not part of `run-behavior.mjs`. They need an explicit runtime-injected
-credential and model selection, and must never write the key to the image,
-fixtures, artifacts, or logs. `run-with-dashscope.sh` injects the key through
-a temporary Podman secret, and `real-proxy.mjs` adds it only to the upstream
-Authorization header. See [`../README.md`](../README.md) and the design doc
-§10 for the current authorization/verification status.
+Real-provider smoke runs are a separate opt-in entry (`run-real.mjs`) against
+OpenRouter's Responses API (`https://openrouter.ai/api/v1/responses`, model
+`openrouter/free`, context window 200000) and are not part of
+`run-behavior.mjs`. They need an explicit runtime-injected credential and model
+selection, and must never write the key to the image, fixtures, artifacts, or
+logs. `run-with-openrouter.sh` reads `OPENROUTER_API_KEY` from the environment
+or kdewallet and injects it through a temporary Podman secret, and
+`real-proxy.mjs` adds it only to the upstream Authorization header. See
+[`../README.md`](../README.md) and the design doc §10 for the current
+authorization/verification status.

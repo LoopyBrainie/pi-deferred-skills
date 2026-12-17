@@ -11,11 +11,11 @@ const PACKAGE_DIR = process.env.PACKAGE_DIR ?? "/opt/pi-skills-defer";
 const PI_BIN = process.env.PI_BIN ?? "/usr/local/bin/pi";
 const CAPTURE_DIR = process.env.CAPTURE_DIR ?? "/tmp/pi-skills-defer-real-captures";
 const REPORT_PATH = process.env.REPORT_PATH ?? "/tmp/pi-skills-defer-real-report.json";
-const SECRET_PATH = process.env.DASHSCOPE_SECRET_PATH ?? "/run/secrets/DASHSCOPE_API_KEY";
-const REAL_BASE_URL =
-	process.env.REAL_BASE_URL ??
-	"https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1";
-const REAL_MODEL = process.env.REAL_MODEL ?? "deepseek-v4.1-flash-1214";
+const SECRET_PATH = process.env.OPENROUTER_SECRET_PATH ?? "/run/secrets/OPENROUTER_API_KEY";
+// pi's openai-responses provider appends /responses, so the upstream endpoint is
+// https://openrouter.ai/api/v1/responses.
+const REAL_BASE_URL = process.env.REAL_BASE_URL ?? "https://openrouter.ai/api/v1";
+const REAL_MODEL = process.env.REAL_MODEL ?? "openrouter/free";
 const REFERENCE_NOW = Date.now();
 const DAY_MS = 86_400_000;
 const RUN_TIMEOUT_MS = 180_000;
@@ -23,18 +23,14 @@ const RUN_TIMEOUT_MS = 180_000;
 const MODEL_CONFIG = {
 	id: REAL_MODEL,
 	name: REAL_MODEL,
-	reasoning: true,
+	reasoning: false,
 	input: ["text", "image"],
-	contextWindow: 524288,
-	maxTokens: 384000,
-	thinkingLevelMap: {
-		max: "max",
-		xhigh: null,
-		high: "high",
-		medium: null,
-		low: "low",
-		minimal: null,
-		off: "none",
+	contextWindow: 200_000,
+	maxTokens: 16_384,
+	// pi derives prompt_cache_key from a random per-process session id; disable
+	// it so independent CLI runs compare raw request bytes deterministically.
+	compat: {
+		promptCacheKeyMode: "disabled",
 	},
 };
 
@@ -165,7 +161,7 @@ function writeModels(runId, port) {
 			real: {
 				name: "Real Provider",
 				baseUrl: `http://127.0.0.1:${port}/r/${runId}/v1`,
-				api: "openai-completions",
+				api: "openai-responses",
 				apiKey: "proxy-placeholder",
 				models: [MODEL_CONFIG],
 			},
@@ -284,9 +280,38 @@ function messageText(message) {
 }
 
 function requestSystem(request) {
-	const message = request.json.messages.find((entry) => entry.role === "system");
+	const body = request.json;
+	if (typeof body.instructions === "string" && body.instructions.length > 0) {
+		return body.instructions;
+	}
+	const items = Array.isArray(body.input) ? body.input : [];
+	const systemItems = items.filter(
+		(entry) => entry?.role === "system" || entry?.role === "developer",
+	);
+	if (systemItems.length > 0) {
+		return systemItems.map(messageText).join("\n");
+	}
+	const message = Array.isArray(body.messages)
+		? body.messages.find((entry) => entry.role === "system")
+		: undefined;
 	assert.ok(message, "request has no system message");
 	return messageText(message);
+}
+
+function requestToolOutputs(request) {
+	const body = request.json;
+	const outputs = [];
+	const collect = (entry) => {
+		if (!entry || typeof entry !== "object") return;
+		if (entry.type === "function_call_output" || entry.type === "custom_tool_call_output") {
+			outputs.push(messageText({ content: entry.output }));
+		} else if (entry.role === "tool") {
+			outputs.push(messageText(entry));
+		}
+	};
+	if (Array.isArray(body.input)) body.input.forEach(collect);
+	if (Array.isArray(body.messages)) body.messages.forEach(collect);
+	return outputs;
 }
 
 function extractTagBlock(text, tag) {
@@ -406,9 +431,7 @@ await probe("real: live model can search and read a deferred skill through the p
 	assert.ok(run.requests.length >= 2, `expected a tool-result request, got ${run.requests.length}`);
 	const toolText = run.requests
 		.slice(1)
-		.flatMap((request) => request.json.messages)
-		.filter((message) => message.role === "tool")
-		.map(messageText)
+		.flatMap(requestToolOutputs)
 		.join("\n");
 	assert.ok(toolText.includes("gamma"), "tool results never mentioned gamma");
 	assert.ok(toolText.includes("Use gamma to run database migrations"), "gamma file was not read");

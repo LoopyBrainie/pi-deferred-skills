@@ -4,6 +4,14 @@ ENV HOME=/root \
     PI_OFFLINE=1 \
     PI_SKIP_VERSION_CHECK=1
 
+# ECC skills update less frequently than pi, so install them first (with git,
+# which `skills add` shells out to) to keep this layer cached across pi bumps.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && bunx skills add affaan-m/ECC --global --agent pi --skill "*" --yes --copy --no-telemetry --full-depth \
+ && find /root/.agents/skills -name SKILL.md | wc -l
+
 # pi's published bin has a `#!/usr/bin/env node` shebang, but oven/bun has no
 # node. Bun runs the CLI bundle directly, so replace the generated symlink with
 # a small wrapper that invokes the same bundle through bun.
@@ -21,9 +29,11 @@ COPY src ./src
 COPY test/behavior ./test/behavior
 
 # Configure the package in the image's default agent directory as well, so a
-# bare `podman run -it <image> pi` has the extension enabled.
+# bare `podman run -it <image> pi` has the extension enabled, and wire up the
+# OpenRouter Responses provider used for manual tests (key comes from env).
 RUN mkdir -p /root/.pi/agent \
  && pi --agent-dir /root/.pi/agent install /opt/pi-skills-defer \
- && test -f /root/.pi/agent/settings.json
+ && test -f /root/.pi/agent/settings.json \
+ && bun -e 'const fs = require("node:fs"); const dir = "/root/.pi/agent"; fs.writeFileSync(dir + "/models.json", JSON.stringify({ providers: { "openrouter-free": { name: "OpenRouter Free (Responses)", baseUrl: "https://openrouter.ai/api/v1", api: "openai-responses", apiKey: "$OPENROUTER_API_KEY", compat: { promptCacheKeyMode: "disabled" }, models: [{ id: "openrouter/free", name: "openrouter/free", reasoning: false, input: ["text", "image"], contextWindow: 200000, maxTokens: 16384 }] } } }, null, 2) + "\n"); const settingsPath = dir + "/settings.json"; const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); settings.defaultProvider = "openrouter-free"; settings.defaultModel = "openrouter/free"; settings.defaultThinkingLevel = "off"; fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");'
 
 CMD ["bun", "/opt/pi-skills-defer/test/behavior/run-behavior.mjs"]

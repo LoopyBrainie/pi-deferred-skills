@@ -59,13 +59,13 @@ bun run typecheck                         # tsc --noEmit
 podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
 ```
 
-镜像基于 `oven/bun:1`，执行：
+镜像基于 `oven/bun:1`，按更新频率从低到高分层。先安装 `git` 并通过 `bunx skills add affaan-m/ECC --global --agent pi --skill "*" --yes --copy --no-telemetry --full-depth` 把 ECC 技能安装到 `/root/.agents/skills`（当前 331 个 `SKILL.md`），再执行：
 
 ```bash
 bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
 ```
 
-pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。本包复制到 `/opt/pi-skills-defer`，并通过 `pi install` 配置进 `/root/.pi/agent`。
+pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。本包复制到 `/opt/pi-skills-defer`，并通过 `pi install` 配置进 `/root/.pi/agent`；同时写入 `models.json`（`openrouter-free` provider：`api: "openai-responses"`、`baseUrl: "https://openrouter.ai/api/v1"`、模型 `openrouter/free`、`contextWindow: 200000`、`apiKey: "$OPENROUTER_API_KEY"`）并将默认模型设为 `openrouter-free/openrouter/free`。全局 ECC 技能用于交互式手动测试；行为测试使用每用例隔离的 `HOME` 与 agent 目录，不会读取它们。
 
 ### 运行核心对比测试
 
@@ -120,27 +120,27 @@ podman run --rm \
 
 ## 4. 显式 opt-in 的真实 provider 测试
 
-默认测试绝不使用真实凭据。真实 provider 测试需要：
+默认测试绝不使用真实凭据。真实 provider 冒烟测试通过 OpenRouter 的 Responses API 运行：
 
-1. 明确授权并确认 `DASHSCOPE_API_KEY` 的运行时注入方式；
-2. 选择测试模型；当前 `run-real.mjs` 默认模型为 `deepseek-v4.1-flash-1214`；
-3. 通过 `test/behavior/run-with-dashscope.sh` 运行，密钥只在 host-side wrapper 的子 shell 中读取并写入临时 Podman secret，容器内仅通过 `/run/secrets/DASHSCOPE_API_KEY` 挂载给本地录制代理，不进入镜像、fixtures、日志或命令行参数。
+1. 明确授权并确认 `OPENROUTER_API_KEY` 的运行时注入方式；
+2. 测试模型为 `openrouter/free`（`contextWindow: 200000`，`api: "openai-responses"`）；provider base URL 为 `https://openrouter.ai/api/v1`，pi 的 Responses 客户端自动追加 `/responses`，实际端点为 `https://openrouter.ai/api/v1/responses`；
+3. 通过 `test/behavior/run-with-openrouter.sh` 运行：wrapper 优先读取环境变量 `OPENROUTER_API_KEY`，否则从 `kdewallet` 的 `Api Keys` 文件夹读取同名条目，写入临时 Podman secret，容器内仅通过 `/run/secrets/OPENROUTER_API_KEY` 挂载给本地录制代理，不进入镜像、fixtures、日志或命令行参数。
 
 命令（仅在授权后执行）：
 
 ```bash
-test/behavior/run-with-dashscope.sh \
+test/behavior/run-with-openrouter.sh \
   pi-skills-defer-behavior:local \
   bun /opt/pi-skills-defer/test/behavior/run-real.mjs
 ```
 
 实现文件：
 
-- `test/behavior/run-with-dashscope.sh`：从 `kdewallet` 的 `Api Keys` 文件夹读取 `DASHSCOPE_API_KEY` 条目，写入临时 Podman secret，运行后删除；
+- `test/behavior/run-with-openrouter.sh`：读取 `OPENROUTER_API_KEY`（环境变量或 `kdewallet`），写入临时 Podman secret，运行后删除；
 - `test/behavior/real-proxy.mjs`：本地录制代理，pi 只接触占位 key，代理在内存中注入真实 `Authorization` 头，只保存请求体；
-- `test/behavior/run-real.mjs`：对比真实 provider 下的 baseline/plugin/disabled/稳定性，并跑真实模型工具链 probe；报告写入 `test/behavior/artifacts/report-real.json`。
+- `test/behavior/run-real.mjs`：对比真实 provider 下的 baseline/plugin/disabled/稳定性，并跑真实模型工具链 probe；报告写入 `test/behavior/artifacts/report-real.json`。测试模型的 `compat.promptCacheKeyMode` 设为 `disabled`：pi 的 `openai-responses` 默认把随机 per-process session id 作为 `prompt_cache_key` 发出，禁用后独立 CLI 调用的原始请求体才能逐字节比较（曾用捕获确认两次运行只差该字段）。
 
-如果鉴权失败，只报告 HTTP 状态码与退出码，不输出响应体或密钥，也不重试明文回退。该测试尚未在本轮执行。
+如果鉴权失败，只报告 HTTP 状态码与退出码，不输出响应体或密钥，也不重试明文回退。2026-12-17 在 pi 1.10.0 + `openrouter/free` 上执行：**3/3 场景通过**，live model 工具链 probe 通过，`report-real.json` `ok: true`（见设计文档 §10 第八轮）。
 
 ## 5. 新增/修改测试的约定
 
