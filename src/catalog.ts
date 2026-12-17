@@ -1,5 +1,7 @@
 import { scoreOf } from "./store.ts";
-import type { Config, SkillInfo, StoreData, Tier } from "./types.ts";
+import { isPinValue, type Config, type SkillInfo, type StoreData, type Tier } from "./types.ts";
+
+export { isPinValue };
 
 export interface Classification {
 	/** Skills that keep their full description, in discovery order. */
@@ -49,10 +51,12 @@ export function classify(
 	const pinnedDefault = candidates.filter(
 		(candidate) => data.pins[candidate.skill.name]?.tier === "default",
 	);
-	// A tombstone (an explicit unpin) means "no pin": the skill is automatic.
+	// `auto` pins, missing pins, and invalid pin entries all take part in the
+	// automatic ranking, so the pure function stays deterministic for any input.
 	const automatic = candidates.filter((candidate) => {
 		const pin = data.pins[candidate.skill.name];
-		return pin === undefined || pin.tier === null;
+		if (!pin) return true;
+		return !isPinValue(pin.tier) || pin.tier === "auto";
 	});
 
 	automatic.sort((a, b) => {
@@ -97,6 +101,27 @@ export function classify(
 	}
 
 	return { defaultNames, deferredNames, tierByName, scores };
+}
+
+/** Visible skills that have no valid pin, in discovery order. */
+export function unpinnedSkills(
+	visible: readonly SkillInfo[],
+	store: StoreData,
+): SkillInfo[] {
+	return visible.filter((skill) => !isPinValue(store.pins[skill.name]?.tier));
+}
+
+/** True once the extension is enabled, a default policy is set, and every visible skill is pinned. */
+export function isCatalogReady(
+	config: Config,
+	visible: readonly SkillInfo[],
+	store: StoreData,
+): boolean {
+	return (
+		config.enabled &&
+		config.newSkillDefaultPin !== null &&
+		unpinnedSkills(visible, store).length === 0
+	);
 }
 
 /** Convert pi's skill objects into the subset this extension needs. */

@@ -72,9 +72,18 @@ podman secret rm pi-openrouter-manual
 
 The core scenarios cover separate and takeover rendering, no-defer, reader
 modes, foreign-extension conflicts, search hits/triggers/misses, usage
-tracking, command output in print/JSON/RPC modes, compaction, pin/unpin and
-session-switch epochs, model switching, structural skill changes, and
+tracking, command output in print/JSON/RPC modes (`/skills setting`,
+`pin/auto/defer`, `show`, ready counts, disabled notice, not-ready guidance
+and the per-session `[pi-skills-defer]` warning), RPC `setting` passthrough,
+the RPC skills menu (filter/search/clear/pin/write failure), compaction,
+pin/auto and session-switch epochs, model switching, structural skill changes
+(including a newly discovered skill without a pin entering passthrough), and
 cross-run byte stability.
+
+For non-interactive commands, print mode keeps stdout empty and JSON mode keeps
+stdout as parseable JSONL with no plugin text; command output and the per-session
+warning go to stderr, and only the warning carries the `[pi-skills-defer]` prefix.
+Reload hints are covered in print and RPC modes.
 
 `probes` record extra contract checks separately from the core scenarios. All
 three (L1 short queries, discovery-order rendering, and relative-path usage)

@@ -29,25 +29,27 @@ bun run typecheck                         # tsc --noEmit
 | 文件 | 主要验证内容 |
 |---|---|
 | `apply.test.ts` | `applyCatalog` 纯决策：no-op、`forceSystemPrompt`、已有 `sections.skills`、takeover 降级、工具模式下的 section 有无 |
-| `catalog.test.ts` | `classify` 的确定性分档与发现顺序、pin/名额边界、`defaultSkillCount`、墓碑、技能集指纹 |
+| `catalog.test.ts` | `classify` 的确定性分档与发现顺序、三类 pin（`default`/`auto`/`deferred`）与预算公式、`unpinnedSkills` / `isCatalogReady`、技能集指纹 |
 | `render.test.ts` | `resolveFileReadTool`、XML 转义、deferred section、takeover 精确头部/漂移样本/fail-open、notice 精确文案 |
 | `search.test.ts` | 分词、短语归一化、BM25/IDF 覆盖率、L1 触发词/技能名（含短查询与阈值绕过）、CJK、limit/阈值 |
 | `triggers.test.ts` | SKILL.md frontmatter 中 `triggers` / `aliases` 的解析 |
 | `tracker.test.ts` | `read` 工具调用到技能 usage 的归属判断（cwd 相对路径、`~`/`@`/Unicode 空格、realpath、`..` 防误归属） |
-| `store.test.ts` | `data.json` 读写、原子写、旧格式迁移、评分/衰减/保护期、delta 合并、`mergeDeltas`、pin 墓碑 |
-| `config.test.ts` | 配置默认值、非法字段回退、版本不符处理 |
-| `command.test.ts` | `/skills` 输出通道（notify/stderr、不写 stdout）、TUI 未知子命令、pin 保存失败提示 |
+| `store.test.ts` | `data.json` 读写、原子写、旧字符串 pin 迁移、无墓碑（`null`/非法值丢弃）、三值往返、批量 pin 共享时间戳、评分/衰减/保护期、delta 合并、`mergeDeltas` |
+| `config.test.ts` | 配置默认值（含 `newSkillDefaultPin: null`）、非法字段回退、版本不符处理、`writeNewSkillDefaultPin` 的字段保留/创建父目录/损坏与版本拒绝/原子写与错误文案、`writeFileAtomic` |
+| `guide.test.ts` | `planSetup` 的 S1–S4 分支、`renderSetupGuidance` 三种原因文案、`runSetupFlow` 的对话框顺序/取消/配置或 pin 写失败/恢复指引/溢出警告/成功通知与 `latchPassthrough` |
+| `command.test.ts` | `/skills` D6 路由矩阵（disabled / 未就绪 / 就绪且 passthrough / 就绪活跃）、`pin/auto/defer`、`show`、`setting`、`list`、无参数引导与非 UI 指引、错误文案、输出通道与补全 |
+| `skills-ui.test.ts` | `filterSkills` / `searchSkills`（AND 叠加、`fuzzyFilter` 排序）、`SkillsListComponent` 输入分派/循环/搜索/普通文本回退/12 行窗口/截断/缓存失效、`runTuiSkillsList` 回环与 `runRpcSkillsMenu` 的 filter/search/clear/操作/失败 |
 | `lock.test.ts` | 排他锁、原子发布与临时文件清理、锁归属、活持有者/死进程残留、损坏/空/pid 0 锁恢复与 1 秒宽限、超时 |
 | `concurrency.test.ts` | spawn 4 个真实 bun 子进程，经屏障同时刷盘，验证 cross-process usage 相加 |
 | `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`，与 pi 自身的 section 构建器逐字节对照 |
-| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；覆盖 compact→命令、同进程 E4、禁用技能下只读命令不晋升、session_start/session_shutdown 刷盘 |
-| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist、manifest/peerDependencies、干净消费者项目安装并从 `node_modules` 加载 |
+| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默 |
+| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`）、manifest/peerDependencies（含 `@earendil-works/pi-tui: "*"`）、干净消费者项目安装并从 `node_modules` 加载 |
 
 ### 契约测试与自证式测试
 
 - `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
 - `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
-- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第八轮。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第九轮。
 
 ## 3. 干净容器行为测试
 
@@ -83,7 +85,7 @@ podman run --rm \
 - `report.json`：场景/probe 结果、pi 版本、捕获文件索引；
 - `captures/`：每次 CLI 调用的原始 provider 请求体。
 
-当前核心场景 22 项，覆盖：
+当前核心场景 29 项，覆盖：
 
 - settings 包加载与 `skills_search` 工具注册；
 - `enabled:false` 与 baseline 原始请求体逐字节一致；
@@ -94,9 +96,11 @@ podman run --rm \
 - 模型切换不改变 skills section；
 - `skills_search` 命中、触发词、默认技能排除、空命中、结果只追加在消息尾部；
 - usage 成功/失败/baseDir/`/skill:`；
-- print/JSON/RPC 命令输出通道；
+- print/JSON/RPC 命令输出通道（非 UI 提示只走 stderr：print 的 stdout 为空，JSON 的 stdout 保持合法 JSONL）；
+- print/JSON 的 `setting`/`pin`/`auto`/`defer`/`show`、未就绪指引与每会话未就绪警告（仅每会话警告带 `[pi-skills-defer]` 前缀；JSON stdout 不含插件文本）；
+- RPC `setting` 写配置但当前实例保持 passthrough、RPC 与 print 的 `pin` 补齐目录后的 reload 提示、RPC 菜单（filter/search/clear/pin/失败）；
 - RPC `compact` 后的 epoch 重算与同会话内不自动晋升；
-- pin/unpin、session switch（`new_session` 触发 session_start epoch 并刷盘）、技能集结构变化；
+- pin/auto、session switch（`new_session` 触发 session_start epoch 并刷盘）、技能集结构变化（含新增无 pin 技能触发 passthrough 与警告）；
 - 两次独立 CLI 调用的原始请求体逐字节一致。
 
 ### 隔离与断言原则
@@ -114,11 +118,24 @@ podman run --rm \
 - `strict: true` 的 probe 若发现偏差会让 runner 以非零退出码结束；
 - 非 strict probe 记录观察到的设计歧义/风险，不决定退出码。
 
-当前结果：22/22 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
+当前结果：29/29 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
+
+## 4. TUI 手工验收清单
+
+TUI 自定义组件由 `test/skills-ui.test.ts` 以假 `tui`/`keybindings` 覆盖逻辑；真实终端交互按以下逐键清单人工确认（容器内交互式启动方式见 [`behavior/README.md`](behavior/README.md)）：
+
+启动条件：准备一份 `config.json`（`newSkillDefaultPin: "auto"`）和覆盖全部可见技能的 `data.json`（可混合 `default`/`auto`/`deferred` pin），或先删除配置走首次引导。
+
+1. 输入 `/skills`：出现 `Skills — filter: all · search: (none) · <显示数>/<总数>`；第二行 hint 包含 `ctrl+a all · ctrl+d default · ctrl+t auto · ctrl+u deferred · ctrl+o next · shift+ctrl+o prev · escape/ctrl+c clear/exit · enter select`；首行以 `> ` 标出选中项。
+2. 按 `ctrl+d` / `ctrl+t` / `ctrl+u` / `ctrl+a`：标题 filter 依次变化，行集合按 pin 精确过滤且保持发现顺序；按 `ctrl+o` / `shift+ctrl+o` 按 `all→default→auto→deferred→all` 前后循环。
+3. 直接键入字母（例如 `pdf`）：标题 `search: pdf`，行按匹配度排序；`Backspace` 删末尾字符；`Esc` 先清空搜索词，再按 `Esc` 才退出命令。
+4. 在列表按 `Enter` 打开操作菜单（`Pin to default` / `Pin to auto` / `Pin to deferred` / `Show description` / `Back`）：执行任一 pin 后显示通知 `<name> pinned to <pin>.` 并重新打开列表，filter/query 保持不变；`Show description` 显示 `name`、描述与路径后返回；`Back` 或取消返回列表。
+5. 写盘失败（例如把 `data.json` 替换为目录）后执行 pin：显示 `The pin was not saved: <message>` 且回到列表，不声称成功。
+6. 未就绪状态下启动会话：每次会话最多提示一次 `Skills catalog is not ready yet. Run /skills to finish setup.`，pi 原生技能列表保持不变；`/skills` 进入 S1/S2/S3 引导对话框，完成后提示 `Setup saved. Run /reload to apply the changes.`，输入 `/reload` 后才生效。
 
 更细的容器测试说明见 [`behavior/README.md`](behavior/README.md)。
 
-## 4. 显式 opt-in 的真实 provider 测试
+## 5. 显式 opt-in 的真实 provider 测试
 
 默认测试绝不使用真实凭据。真实 provider 冒烟测试通过 OpenRouter 的 Responses API 运行：
 
@@ -142,7 +159,7 @@ test/behavior/run-with-openrouter.sh \
 
 如果鉴权失败，只报告 HTTP 状态码与退出码，不输出响应体或密钥，也不重试明文回退。2026-12-17 在 pi 1.10.0 + `openrouter/free` 上执行：**3/3 场景通过**，live model 工具链 probe 通过，`report-real.json` `ok: true`（见设计文档 §10 第八轮）。
 
-## 5. 新增/修改测试的约定
+## 6. 新增/修改测试的约定
 
 1. **测试先行**：先写失败用例（红），再改实现（绿）。
 2. **不改自比断言**：不要写“调用自己的 helper 与自己比较”的测试；行为断言必须对照未修改的 pi 输出或真实请求捕获。

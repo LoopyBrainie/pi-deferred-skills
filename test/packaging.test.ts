@@ -34,13 +34,16 @@ describe("packaging", () => {
 			"package/README.md",
 			"package/package.json",
 			"package/src/apply.ts",
+			"package/src/atomic.ts",
 			"package/src/catalog.ts",
 			"package/src/command.ts",
 			"package/src/config.ts",
+			"package/src/guide.ts",
 			"package/src/index.ts",
 			"package/src/lock.ts",
 			"package/src/render.ts",
 			"package/src/search.ts",
+			"package/src/skills-ui.ts",
 			"package/src/store.ts",
 			"package/src/takeover.ts",
 			"package/src/tracker.ts",
@@ -57,6 +60,7 @@ describe("packaging", () => {
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
 		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-tui"]).toBe("*");
 		expect(pkg.peerDependencies?.typebox).toBeDefined();
 		// host provided packages must never be bundled
 		expect(pkg.dependencies ?? {}).toEqual({});

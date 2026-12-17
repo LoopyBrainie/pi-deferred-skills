@@ -1,21 +1,37 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Classification } from "./catalog.ts";
-import type { SkillInfo, StoreData, Tier } from "./types.ts";
+import { isConfigRepairError } from "./config.ts";
+import { planSetup, renderSetupGuidance, runSetupFlow, type SetupState } from "./guide.ts";
+import {
+	runRpcSkillsMenu,
+	runTuiSkillsList,
+	type SkillRow,
+	type SkillsUiState,
+} from "./skills-ui.ts";
+import { isPinValue, type Config, type PinValue, type SkillInfo, type StoreData } from "./types.ts";
 
 export interface SkillsCommandState {
-	/** Every visible skill, including the deferred ones. */
 	visible: SkillInfo[];
-	/** The current tier split. */
-	current: Classification;
-	/** The persisted store, used to show pin state. */
-	store: StoreData;
-	/** False when the extension is switched off in its configuration. */
+	getStore: () => StoreData;
+	getConfig: () => Config;
 	enabled: boolean;
-	/** Change a skill's pin and persist it. */
-	setPin: (name: string, tier: Tier | undefined) => Promise<void>;
+	isPassthrough: () => boolean;
+	isReady: () => boolean;
+	getClassification: () => Classification;
+	getRows: () => SkillRow[];
+	setPins: (entries: ReadonlyArray<{ name: string; pin: PinValue }>) => Promise<void>;
+	setNewSkillDefaultPin: (value: PinValue) => Promise<void>;
+	latchPassthrough: () => void;
+	markIncompleteNotified: () => void;
 }
 
-const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
+const SUBCOMMANDS = ["list", "pin", "auto", "defer", "show", "setting"];
+
+const POLICY_OPTIONS = ["auto", "default", "deferred"];
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Report something to the user.
@@ -24,9 +40,6 @@ const SUBCOMMANDS = ["list", "pin", "defer", "unpin", "show"];
  * injects no UI context the notification would be swallowed, so the message
  * goes to stderr instead: stdout belongs to the assistant answer in print
  * mode and to the event stream in JSON mode.
- *
- * Both non-interactive modes take this path; print and JSON modes are covered
- * by the real CLI behavior tests (`command-json`).
  */
 function emit(
 	ctx: ExtensionCommandContext,
@@ -40,16 +53,167 @@ function emit(
 	process.stderr.write(`${message}\n`);
 }
 
+function pinLabel(store: StoreData, name: string): string | undefined {
+	const tier = store.pins[name]?.tier;
+	return isPinValue(tier) ? tier : undefined;
+}
+
 function describeSkill(skill: SkillInfo, current: Classification, store: StoreData): string {
 	const tier = current.tierByName.get(skill.name) ?? "default";
 	const score = current.scores.get(skill.name) ?? 0;
-	const pin = store.pins[skill.name]?.tier ?? "auto";
+	const pin = pinLabel(store, skill.name) ?? "auto";
 	return `${skill.name} — ${tier} · score ${score.toFixed(2)} · pin ${pin}`;
 }
 
 function describeCatalog(state: SkillsCommandState): string {
-	const lines = state.visible.map((skill) => describeSkill(skill, state.current, state.store));
-	return `${state.current.defaultNames.length} default / ${state.current.deferredNames.length} deferred\n${lines.join("\n")}`;
+	const classification = state.getClassification();
+	const store = state.getStore();
+	const lines = state.visible.map((skill) => describeSkill(skill, classification, store));
+	return `${classification.defaultNames.length} default / ${classification.deferredNames.length} deferred\n${lines.join("\n")}`;
+}
+
+function describePinList(header: string, visible: SkillInfo[], store: StoreData): string {
+	if (visible.length === 0) return header;
+	const lines = visible.map(
+		(skill) => `${skill.name} — pin ${pinLabel(store, skill.name) ?? "unset"}`,
+	);
+	return `${header}\n${lines.join("\n")}`;
+}
+
+async function handleList(ctx: ExtensionCommandContext, state: SkillsCommandState): Promise<void> {
+	if (!state.isReady()) {
+		const store = state.getStore();
+		emit(
+			ctx,
+			describePinList(`${state.visible.length} skills · not ready`, state.visible, store),
+			"info",
+		);
+		return;
+	}
+
+	if (state.isPassthrough()) {
+		const store = state.getStore();
+		emit(
+			ctx,
+			describePinList(`${state.visible.length} skills · reload pending`, state.visible, store),
+			"info",
+		);
+		return;
+	}
+
+	emit(ctx, describeCatalog(state), "info");
+}
+
+async function handleInteractiveList(
+	ctx: ExtensionCommandContext,
+	state: SkillsCommandState,
+): Promise<void> {
+	if (ctx.hasUI) {
+		const uiState: SkillsUiState = {
+			rows: () => state.getRows(),
+			setPin: async (name, pin) => {
+				await state.setPins([{ name, pin }]);
+			},
+			notify: (message, level) => emit(ctx, message, level ?? "info"),
+		};
+		if (ctx.mode === "tui") await runTuiSkillsList(ctx, uiState);
+		else await runRpcSkillsMenu(ctx, uiState);
+		return;
+	}
+
+	const classification = state.getClassification();
+	emit(
+		ctx,
+		`${classification.defaultNames.length} default / ${classification.deferredNames.length} deferred`,
+		"info",
+	);
+}
+
+async function handleNoArgs(ctx: ExtensionCommandContext, state: SkillsCommandState): Promise<void> {
+	const plan = planSetup(state.visible, state.getStore(), state.getConfig());
+	if (plan.stage !== "S4") state.latchPassthrough();
+
+	if (plan.stage !== "S4") {
+		if (ctx.hasUI) {
+			const setupState: SetupState = {
+				defaultSkillCount: state.getConfig().defaultSkillCount,
+				setPins: (entries) => state.setPins(entries),
+				setNewSkillDefaultPin: (value) => state.setNewSkillDefaultPin(value),
+				isReady: state.isReady,
+				notify: (message, level) => emit(ctx, message, level ?? "info"),
+				latchPassthrough: state.latchPassthrough,
+				markSetupNotified: state.markIncompleteNotified,
+			};
+			await runSetupFlow(ctx, setupState, plan);
+		} else {
+			emit(ctx, renderSetupGuidance(plan, state.getStore()), "info");
+		}
+		return;
+	}
+
+	if (state.isPassthrough()) {
+		state.markIncompleteNotified();
+		emit(ctx, "Setup saved. Run /reload to apply the changes.", "info");
+		return;
+	}
+
+	await handleInteractiveList(ctx, state);
+}
+
+async function handleSetting(
+	ctx: ExtensionCommandContext,
+	state: SkillsCommandState,
+	argument: string,
+	tokenCount: number,
+): Promise<void> {
+	if (tokenCount > 1) {
+		emit(ctx, "Usage: /skills setting <auto|default|deferred>.", "error");
+		return;
+	}
+
+	let value: PinValue;
+	if (tokenCount === 0) {
+		if (!ctx.hasUI) {
+			const policy = state.getConfig().newSkillDefaultPin;
+			emit(
+				ctx,
+				policy !== null
+					? `Current default pin for new skills: ${policy}.`
+					: "Current default pin for new skills: unset. Use /skills setting <auto|default|deferred>.",
+				"info",
+			);
+			return;
+		}
+		const selected = await ctx.ui.select(
+			"Choose the default pin for newly discovered skills:",
+			POLICY_OPTIONS,
+		);
+		if (selected === undefined) return;
+		value = selected as PinValue;
+	} else {
+		if (argument !== "auto" && argument !== "default" && argument !== "deferred") {
+			emit(ctx, `Invalid default pin "${argument}". Use auto, default, or deferred.`, "error");
+			return;
+		}
+		value = argument;
+	}
+
+	try {
+		await state.setNewSkillDefaultPin(value);
+	} catch (error) {
+		emit(ctx, `The setting was not saved: ${errorMessage(error)}`, "error");
+		if (isConfigRepairError(error)) {
+			emit(ctx, "Fix or remove config.json, run /reload, and retry /skills.", "warning");
+		}
+		return;
+	}
+
+	state.markIncompleteNotified();
+	emit(
+		ctx,
+		`Default pin for new skills set to ${value}. Run /reload to apply the setting.`,
+		"info",
+	);
 }
 
 /** Handle the `/skills` command. */
@@ -58,18 +222,30 @@ export async function handleSkillsCommand(
 	ctx: ExtensionCommandContext,
 	state: SkillsCommandState,
 ): Promise<void> {
-	const trimmed = args.trim();
-	const subcommand = trimmed.split(/\s+/)[0] ?? "";
-	const argument = trimmed.split(/\s+/).slice(1).join(" ").trim();
+	if (!state.enabled) {
+		emit(ctx, "pi-skills-defer is disabled in its configuration.", "warning");
+		return;
+	}
 
-	if (trimmed !== "" && !SUBCOMMANDS.includes(subcommand)) {
+	const trimmed = args.trim();
+	if (trimmed === "") {
+		await handleNoArgs(ctx, state);
+		return;
+	}
+
+	const tokens = trimmed.split(/\s+/);
+	const subcommand = tokens[0] ?? "";
+	const argument = tokens.slice(1).join(" ").trim();
+	const tokenCount = tokens.length - 1;
+
+	if (!SUBCOMMANDS.includes(subcommand)) {
 		emit(ctx, `Unknown subcommand "${subcommand}".`, "error");
 		return;
 	}
 
-	if (subcommand === "pin" || subcommand === "defer" || subcommand === "unpin") {
-		if (!state.enabled) {
-			emit(ctx, "pi-skills-defer is disabled in its configuration.", "warning");
+	if (subcommand === "pin" || subcommand === "auto" || subcommand === "defer") {
+		if (tokenCount === 0) {
+			emit(ctx, `Usage: /skills ${subcommand} <skill-name>.`, "error");
 			return;
 		}
 		const target = state.visible.find((skill) => skill.name === argument);
@@ -77,30 +253,28 @@ export async function handleSkillsCommand(
 			emit(ctx, `No skill named "${argument}".`, "error");
 			return;
 		}
-		let message: string;
-		if (subcommand === "unpin") {
-			message = `${target.name} now follows the automatic tier.`;
-		} else {
-			const tier = subcommand === "pin" ? "default" : "deferred";
-			message = `${target.name} pinned to ${tier}.`;
-		}
+		const pin: PinValue =
+			subcommand === "pin" ? "default" : subcommand === "auto" ? "auto" : "deferred";
 		try {
-			if (subcommand === "pin") await state.setPin(target.name, "default");
-			else if (subcommand === "defer") await state.setPin(target.name, "deferred");
-			else await state.setPin(target.name, undefined);
+			await state.setPins([{ name: target.name, pin }]);
 		} catch (error) {
-			emit(
-				ctx,
-				`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
-				"error",
-			);
+			emit(ctx, `The pin was not saved: ${errorMessage(error)}`, "error");
 			return;
+		}
+		let message = `${target.name} pinned to ${pin}.`;
+		if (state.isPassthrough() && state.isReady()) {
+			message += " Run /reload to apply the changes.";
+			state.markIncompleteNotified();
 		}
 		emit(ctx, message, "info");
 		return;
 	}
 
 	if (subcommand === "show") {
+		if (tokenCount === 0) {
+			emit(ctx, "Usage: /skills show <skill-name>.", "error");
+			return;
+		}
 		const target = state.visible.find((skill) => skill.name === argument);
 		if (!target) {
 			emit(ctx, `No skill named "${argument}".`, "error");
@@ -110,58 +284,13 @@ export async function handleSkillsCommand(
 		return;
 	}
 
-	if (subcommand === "list") {
-		emit(ctx, describeCatalog(state), "info");
+	if (subcommand === "setting") {
+		await handleSetting(ctx, state, argument, tokenCount);
 		return;
 	}
 
-	if (!ctx.hasUI) {
-		emit(
-			ctx,
-			`${state.current.defaultNames.length} default / ${state.current.deferredNames.length} deferred`,
-			"info",
-		);
-		return;
-	}
-
-	const items = state.visible.map((skill) => describeSkill(skill, state.current, state.store));
-	const selected = await ctx.ui.select(
-		`Skills (${state.current.defaultNames.length} default / ${state.current.deferredNames.length} deferred)`,
-		items,
-	);
-	if (!selected) return;
-
-	const name = selected.split(" — ")[0]?.trim() ?? "";
-	const action = await ctx.ui.select(name, [
-		"Pin to default",
-		"Pin to deferred",
-		"Clear pin (automatic)",
-		"Show description",
-	]);
-	if (!action) return;
-
-	if (!state.enabled) {
-		ctx.ui.notify("pi-skills-defer is disabled in its configuration.", "warning");
-		return;
-	}
-
-	if (action === "Show description") {
-		const target = state.visible.find((skill) => skill.name === name);
-		if (target) emit(ctx, `${target.description}\n${target.filePath}`, "info");
-		return;
-	}
-
-	try {
-		if (action === "Pin to default") await state.setPin(name, "default");
-		else if (action === "Pin to deferred") await state.setPin(name, "deferred");
-		else await state.setPin(name, undefined);
-	} catch (error) {
-		emit(
-			ctx,
-			`The pin was not saved: ${error instanceof Error ? error.message : String(error)}`,
-			"error",
-		);
-	}
+	// `list`
+	await handleList(ctx, state);
 }
 
 /** Argument completions for the `/skills` command. */

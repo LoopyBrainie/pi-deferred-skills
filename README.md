@@ -26,6 +26,28 @@ Then restart pi, or run `/reload`.
 
 Requires pi `>=1.9.0 <2.0.0`.
 
+## First run
+
+On first use the plugin needs two things before it can split the catalog: a
+default pin for newly discovered skills (`newSkillDefaultPin` in
+`config.json`), and a pin on every visible skill. Until both are present the
+plugin leaves pi's native skill list untouched and mentions once per session
+that the catalog is not ready. A newly discovered skill without a pin pauses
+the catalog again until `/skills` applies a pin and `/reload` runs.
+
+`skills_search` is registered only when the extension is enabled and
+`newSkillDefaultPin` is set. If the policy is already set when a visible skill
+is still unpinned, the tool is registered but returns empty hits while the
+instance is in passthrough; a missing default policy means the tool is not
+registered at all. Both cases resolve after setup and `/reload`.
+
+Run `/skills` in TUI or RPC mode to walk through the setup dialogs. It asks for
+the default policy and, when needed, applies a pin to the existing skills. The
+settings are saved to disk; run `/reload` to activate a fresh extension
+instance. Non-interactive modes print guidance instead of opening dialogs and
+accept `/skills setting <auto|default|deferred>` plus `/skills pin|auto|defer
+<name>` for explicit edits.
+
 ## How it works
 
 ```
@@ -64,8 +86,15 @@ then loads one with the ordinary `read` tool, exactly like any other pi skill.
 
 Three inputs decide the split:
 
-1. **Your pins.** `/skills` pins a skill to `default` or `deferred` explicitly.
-   A pin always wins.
+1. **Your pins.** Every skill has one of three pins:
+   - `default` — always keeps its full description and occupies one of the
+     `defaultSkillCount` slots;
+   - `auto` — competes for the remaining automatic slots by usage score;
+   - `deferred` — always listed by name only.
+
+   Pins are stored in `data.json` and a pin always wins. The split is computed
+   from the current pins every epoch; automatic results are never written back
+   as pins.
 2. **Usage.** Every time the model reads a skill's `SKILL.md` (or a file next
    to it), that skill's use counter goes up. The counter decays with a 30 day
    half-life, so the default tier follows what you actually use.
@@ -73,11 +102,16 @@ Three inputs decide the split:
    seven days after it was first seen, so newly installed skills are not buried
    before you have had a chance to try them.
 
-The default tier holds `defaultSkillCount` skills (8 by default). Pinned
-default skills count toward that limit; if you pin more than the limit, every
-pinned skill stays default and automatic slots drop to zero. With
-`defaultSkillCount: 0`, unpinned skills are all deferred. Everything else is
-deferred.
+The `auto` tier has `max(0, defaultSkillCount - pinnedDefaultCount)` slots
+(`defaultSkillCount` is 8 by default). Explicit default pins are never dropped:
+if they meet or exceed the budget, automatic slots drop to zero. With
+`defaultSkillCount: 0`, every `auto` skill is deferred while explicit default
+pins stay default. Everything else is deferred.
+
+`newSkillDefaultPin` (`auto` / `default` / `deferred`) records the default
+policy for newly discovered skills; the setup flow uses it to pin unpinned
+skills (S1 also asks for a separate pin for all existing skills). Existing pins
+are never rewritten.
 
 The split is recomputed at cache epoch boundaries — the start of a session,
 after a compaction, when you change a pin, and when the skill set changes
@@ -87,13 +121,21 @@ stable.
 ## Commands
 
 ```
-/skills                 interactive picker: pin, unpin, inspect
-/skills list            print the catalog with tiers and scores
-/skills pin <name>      keep this skill's description in the prompt
-/skills defer <name>    list this skill by name only
-/skills unpin <name>    return this skill to automatic selection
-/skills show <name>     print a skill's description and path
+/skills                     interactive manager (or guided setup when not ready)
+/skills list                print the catalog with tiers, scores and pins
+/skills pin <name>          pin this skill to default
+/skills auto <name>         let this skill compete for automatic default slots
+/skills defer <name>        pin this skill to deferred
+/skills show <name>         print a skill's description and path
+/skills setting [value]     show or set the default pin for new skills
 ```
+
+In TUI mode the interactive manager opens a custom list with filter shortcuts
+(reusing the `/tree` filter keybindings) and fuzzy search over skill names and
+descriptions. Pin, auto, defer, and show-description actions return you to the
+same filtered view. RPC mode provides the equivalent menu through
+`ctx.ui.select` / `ctx.ui.input`. Print and JSON modes use the text
+subcommands, with output written to stderr.
 
 ## Configuration
 
@@ -111,21 +153,28 @@ below are the defaults.
   "triggerThreshold": 0.6,
   "maxSearchResults": 3,
   "maxSearchResultsHardLimit": 8,
-  "queryMaxChars": 2000
+  "queryMaxChars": 2000,
+  "newSkillDefaultPin": null
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `enabled` | Master switch. When false the extension changes nothing. |
+| `enabled` | Master switch. When false the extension is completely silent. |
 | `renderMode` | `separate` (default) or `takeover`. See below. |
-| `defaultSkillCount` | How many skills keep their description. `0` defers everything unpinned; pinned default skills remain default. |
+| `defaultSkillCount` | How many skills keep their description. Explicit default pins always stay and occupy slots; `0` defers every `auto` skill. |
 | `protectionDays` | How long a never-used skill is protected. |
 | `halfLifeDays` | Half-life of the usage decay. |
 | `triggerThreshold` | Minimum relevance for a `skills_search` hit. Lower finds more. |
 | `maxSearchResults` | Default number of search hits. |
 | `maxSearchResultsHardLimit` | Upper bound on search hits. |
 | `queryMaxChars` | Characters taken from a search query. |
+| `newSkillDefaultPin` | Default pin for newly discovered skills: `auto`, `default`, `deferred`, or `null` when not configured yet. |
+
+Writing `newSkillDefaultPin` preserves other fields and unknown keys in
+`config.json`; a corrupt or foreign-versioned file is never overwritten. The
+extension instance reads the config once at startup, so changes take effect on
+`/reload`.
 
 Usage data and pins live in `~/.pi/agent/pi-skills-defer/data.json`. The plugin
 reads `config.json` from that directory and writes `data.json` atomically.

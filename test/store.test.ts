@@ -14,6 +14,7 @@ import {
 	recordUse,
 	scoreOf,
 	setPin,
+	setPins,
 	writeStore,
 } from "../src/store.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
@@ -59,7 +60,7 @@ describe("readStore", () => {
 		expect(store.pins.beta?.updatedAtMs).toBe(7);
 	});
 
-	it("keeps a pin tombstone", () => {
+	it("reads all three pin values", () => {
 		const dir = tempDir();
 		const path = join(dir, "data.json");
 		writeFileSync(
@@ -67,23 +68,59 @@ describe("readStore", () => {
 			JSON.stringify({
 				version: 1,
 				usage: {},
-				pins: { beta: { tier: null, updatedAtMs: 9 } },
+				pins: {
+					a: { tier: "default", updatedAtMs: 1 },
+					b: { tier: "auto", updatedAtMs: 2 },
+					c: { tier: "deferred", updatedAtMs: 3 },
+				},
 			}),
 		);
 		const store = readStore(path);
-		expect(store.pins.beta?.tier).toBeNull();
+		expect(store.pins.a?.tier).toBe("default");
+		expect(store.pins.b?.tier).toBe("auto");
+		expect(store.pins.c?.tier).toBe("deferred");
 	});
 
-	it("migrates the legacy string pin format", () => {
+	it("drops invalid pin values regardless of shape", () => {
 		const dir = tempDir();
 		const path = join(dir, "data.json");
 		writeFileSync(
 			path,
-			JSON.stringify({ version: 1, usage: {}, pins: { beta: "deferred" } }),
+			JSON.stringify({
+				version: 1,
+				usage: {},
+				pins: {
+					nullTier: { tier: null, updatedAtMs: 9 },
+					unknown: { tier: "nope", updatedAtMs: 9 },
+					primitive: "nope",
+					badTime: { tier: "auto", updatedAtMs: "soon" },
+					kept: { tier: "auto", updatedAtMs: 4 },
+				},
+			}),
 		);
 		const store = readStore(path);
-		expect(store.pins.beta?.tier).toBe("deferred");
-		expect(store.pins.beta?.updatedAtMs).toBe(0);
+		expect(store.pins.nullTier).toBeUndefined();
+		expect(store.pins.unknown).toBeUndefined();
+		expect(store.pins.primitive).toBeUndefined();
+		expect(store.pins.badTime).toBeUndefined();
+		expect(store.pins.kept?.tier).toBe("auto");
+	});
+
+	it("migrates every legacy string pin format", () => {
+		const dir = tempDir();
+		const path = join(dir, "data.json");
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 1,
+				usage: {},
+				pins: { a: "default", b: "auto", c: "deferred" },
+			}),
+		);
+		const store = readStore(path);
+		expect(store.pins.a).toEqual({ tier: "default", updatedAtMs: 0 });
+		expect(store.pins.b).toEqual({ tier: "auto", updatedAtMs: 0 });
+		expect(store.pins.c).toEqual({ tier: "deferred", updatedAtMs: 0 });
 	});
 
 	it("drops malformed usage entries instead of failing", () => {
@@ -247,24 +284,44 @@ describe("applyDelta", () => {
 		expect(applyDelta(onDisk, older).pins.alpha?.tier).toBe("default");
 	});
 
-	it("does not resurrect a pin that a newer session removed", () => {
+	it("keeps the newer pin when an older session writes first", () => {
 		const onDisk = emptyStore();
-		onDisk.pins.alpha = { tier: null, updatedAtMs: 200 };
+		onDisk.pins.alpha = { tier: "deferred", updatedAtMs: 200 };
 
 		const stale = emptyDelta();
 		stale.pins.set("alpha", { tier: "default", updatedAtMs: 100 });
 		const merged = applyDelta(onDisk, stale);
 
-		expect(merged.pins.alpha?.tier).toBeNull();
+		expect(merged.pins.alpha?.tier).toBe("deferred");
 	});
 
-	it("writes a tombstone when a pin is cleared", () => {
-		const store = setPin(emptyStore(), "alpha", "default", 100);
-		expect(store.pins.alpha?.tier).toBe("default");
+	it("sets a single pin to any of the three values", () => {
+		const initial = setPin(emptyStore(), "alpha", "default", 100);
+		expect(initial.pins.alpha).toEqual({ tier: "default", updatedAtMs: 100 });
 
-		const cleared = setPin(store, "alpha", null, 200);
-		expect(cleared.pins.alpha?.tier).toBeNull();
-		expect(cleared.pins.alpha?.updatedAtMs).toBe(200);
+		const auto = setPin(initial, "alpha", "auto", 200);
+		expect(auto.pins.alpha).toEqual({ tier: "auto", updatedAtMs: 200 });
+		expect(initial.pins.alpha?.tier).toBe("default");
+
+		const deferred = setPin(auto, "alpha", "deferred", 300);
+		expect(deferred.pins.alpha).toEqual({ tier: "deferred", updatedAtMs: 300 });
+	});
+
+	it("writes a batch of pins with one shared timestamp and leaves the input untouched", () => {
+		const input = emptyStore();
+		const updated = setPins(
+			input,
+			[
+				{ name: "alpha", pin: "default" },
+				{ name: "beta", pin: "auto" },
+				{ name: "gamma", pin: "deferred" },
+			],
+			500,
+		);
+		expect(updated.pins.alpha).toEqual({ tier: "default", updatedAtMs: 500 });
+		expect(updated.pins.beta).toEqual({ tier: "auto", updatedAtMs: 500 });
+		expect(updated.pins.gamma).toEqual({ tier: "deferred", updatedAtMs: 500 });
+		expect(input.pins).toEqual({});
 	});
 });
 
@@ -287,9 +344,9 @@ describe("mergeDeltas", () => {
 		const older = emptyDelta();
 		older.pins.set("alpha", { tier: "default", updatedAtMs: 1_000 });
 		const newer = emptyDelta();
-		newer.pins.set("alpha", { tier: null, updatedAtMs: 1_000 });
+		newer.pins.set("alpha", { tier: "deferred", updatedAtMs: 1_000 });
 
-		expect(mergeDeltas(older, newer).pins.get("alpha")?.tier).toBeNull();
+		expect(mergeDeltas(older, newer).pins.get("alpha")?.tier).toBe("deferred");
 		expect(mergeDeltas(newer, older).pins.get("alpha")?.tier).toBe("default");
 	});
 

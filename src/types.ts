@@ -1,6 +1,16 @@
 /** Tier a skill occupies in the catalog. */
 export type Tier = "default" | "deferred";
 
+/** User-facing pin value. `auto` competes for the automatic default slots. */
+export type PinValue = "default" | "auto" | "deferred";
+
+export const PIN_VALUES: readonly PinValue[] = ["auto", "default", "deferred"];
+
+/** Shared type guard for pin values, used by store, config and guide. */
+export function isPinValue(value: unknown): value is PinValue {
+	return value === "default" || value === "auto" || value === "deferred";
+}
+
 /** How the deferred list is delivered to the model. */
 export type RenderMode = "separate" | "takeover";
 
@@ -23,12 +33,12 @@ export interface UsageEntry {
 /**
  * A pin, with the time it was set.
  *
- * `tier: null` is a tombstone: the skill was explicitly unpinned at that time.
- * Keeping the timestamp lets two concurrent sessions merge pins without an
- * older session resurrecting a pin that a newer one removed.
+ * Every skill in a ready catalog carries one of the three pin values. There is
+ * no tombstone: an entry whose tier is missing or invalid is dropped when the
+ * store is read, so the skill counts as never processed.
  */
 export interface PinEntry {
-	tier: Tier | null;
+	tier: PinValue;
 	updatedAtMs: number;
 }
 
@@ -60,4 +70,6 @@ export interface Config {
 	maxSearchResultsHardLimit: number;
 	/** Maximum number of characters taken from a search query. */
 	queryMaxChars: number;
+	/** Default pin for newly discovered skills; `null` means not configured yet. */
+	newSkillDefaultPin: PinValue | null;
 }

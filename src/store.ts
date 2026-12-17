@@ -1,10 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import type { Config, PinEntry, StoreData, Tier, UsageEntry } from "./types.ts";
+import { readFileSync } from "node:fs";
+import { writeFileAtomic } from "./atomic.ts";
+import { isPinValue, type Config, type PinEntry, type PinValue, type StoreData, type UsageEntry } from "./types.ts";
 
 const DAY_MS = 86_400_000;
-
-let tempCounter = 0;
 
 /**
  * Changes this session has made but not yet written to disk.
@@ -38,13 +36,13 @@ function normalizeUsageEntry(value: unknown): UsageEntry | undefined {
 
 function normalizePinEntry(value: unknown): PinEntry | undefined {
 	// Legacy format: the tier used to be stored as a plain string.
-	if (value === "default" || value === "deferred") {
+	if (isPinValue(value)) {
 		return { tier: value, updatedAtMs: 0 };
 	}
 	if (typeof value !== "object" || value === null) return undefined;
 	const record = value as Record<string, unknown>;
 	const { tier, updatedAtMs } = record;
-	if (tier !== null && tier !== "default" && tier !== "deferred") return undefined;
+	if (!isPinValue(tier)) return undefined;
 	if (typeof updatedAtMs !== "number" || !Number.isFinite(updatedAtMs)) return undefined;
 	return { tier, updatedAtMs };
 }
@@ -98,22 +96,7 @@ export function readStore(path: string): StoreData {
 
 /** Write the store atomically: serialise to a sibling temp file, then rename over the target. */
 export function writeStore(path: string, data: StoreData): void {
-	const directory = dirname(path);
-	mkdirSync(directory, { recursive: true });
-	tempCounter += 1;
-	const tempPath = `${path}.tmp-${process.pid}-${tempCounter}`;
-	const payload = `${JSON.stringify(data, null, 2)}\n`;
-	try {
-		writeFileSync(tempPath, payload, "utf-8");
-		renameSync(tempPath, path);
-	} catch (error) {
-		try {
-			unlinkSync(tempPath);
-		} catch {
-			// the temp file may never have been created
-		}
-		throw error;
-	}
+	writeFileAtomic(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 /** Record one use of a skill. Returns a new store; the input is left untouched. */
@@ -153,17 +136,27 @@ export function markSeen(data: StoreData, name: string, nowMs: number): StoreDat
 }
 
 /**
- * Pin a skill to a tier, or clear the pin.
+ * Pin a batch of skills to their new pin values.
  *
- * Clearing writes a tombstone (`tier: null`) rather than deleting the entry,
- * so a concurrent session with an older view cannot resurrect the pin.
+ * Every entry in the batch shares `nowMs`, and the input store is left
+ * untouched. There is no tombstone: a pin always carries one of the three
+ * valid values.
  */
-export function setPin(data: StoreData, name: string, tier: Tier | null, nowMs: number): StoreData {
-	return {
-		version: 1,
-		usage: { ...data.usage },
-		pins: { ...data.pins, [name]: { tier, updatedAtMs: nowMs } },
-	};
+export function setPins(
+	data: StoreData,
+	entries: ReadonlyArray<{ name: string; pin: PinValue }>,
+	nowMs: number,
+): StoreData {
+	const pins = { ...data.pins };
+	for (const entry of entries) {
+		pins[entry.name] = { tier: entry.pin, updatedAtMs: nowMs };
+	}
+	return { version: 1, usage: { ...data.usage }, pins };
+}
+
+/** Pin a single skill to a pin value. */
+export function setPin(data: StoreData, name: string, pin: PinValue, nowMs: number): StoreData {
+	return setPins(data, [{ name, pin }], nowMs);
 }
 
 /** Combine two pending deltas, as when a failed flush has to be retried. */

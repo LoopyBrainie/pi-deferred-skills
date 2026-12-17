@@ -68,6 +68,7 @@ const SEPARATE_CONFIG = {
 	enabled: true,
 	renderMode: "separate",
 	defaultSkillCount: 2,
+	newSkillDefaultPin: "auto",
 };
 
 const DEFAULT_NAMES = ["alpha", "beta"];
@@ -107,6 +108,11 @@ function skillContent(skill) {
 	return lines.join("\n");
 }
 
+/** Ready baseline pins for every fixture skill (all automatic). */
+const AUTO_PINS = Object.fromEntries(
+	[...SKILLS, ZETA].map((skill) => [skill.name, { tier: "auto", updatedAtMs: 1 }]),
+);
+
 /** A fixed, deterministic starting store: alpha/beta default, the rest deferred. */
 function preseedStore(pins = {}) {
 	const old = REFERENCE_NOW - 30 * DAY_MS;
@@ -121,7 +127,7 @@ function preseedStore(pins = {}) {
 			epsilon: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 2 },
 			zeta: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 3 },
 		},
-		pins,
+		pins: { ...AUTO_PINS, ...pins },
 	};
 }
 
@@ -141,7 +147,7 @@ function compactionStore() {
 			epsilon: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 3 * DAY_MS },
 			zeta: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 4 * DAY_MS },
 		},
-		pins: {},
+		pins: { ...AUTO_PINS },
 	};
 }
 
@@ -371,6 +377,7 @@ function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], t
 	});
 	const records = [];
 	const waiters = new Set();
+	const recordListeners = new Set();
 	const stderrPromise = new Response(proc.stderr).text();
 	let buffer = "";
 	let streamError;
@@ -396,6 +403,13 @@ function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], t
 						record = { type: "__unparsed__", line };
 					}
 					records.push(record);
+					for (const listener of [...recordListeners]) {
+						try {
+							listener(record);
+						} catch {
+							// listeners only observe; they must not break the reader
+						}
+					}
 					for (const waiter of [...waiters]) {
 						if (waiter.predicate(record)) {
 							waiters.delete(waiter);
@@ -448,6 +462,10 @@ function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], t
 			await proc.stdin.flush();
 		},
 		waitFor,
+		onRecord(listener) {
+			recordListeners.add(listener);
+			return () => recordListeners.delete(listener);
+		},
 		async promptAndWait(message, id) {
 			const from = records.length;
 			await session.send({ id, type: "prompt", message });
@@ -535,6 +553,16 @@ function entryNamed(block, name) {
 
 function readData() {
 	return JSON.parse(readFileSync(join(AGENT, "pi-skills-defer", "data.json"), "utf8"));
+}
+
+function readConfig() {
+	return JSON.parse(readFileSync(join(AGENT, "pi-skills-defer", "config.json"), "utf8"));
+}
+
+function assertJsonStream(stdout) {
+	for (const line of stdout.split("\n").filter(Boolean)) {
+		assert.doesNotThrow(() => JSON.parse(line), `stdout must remain JSONL: ${line}`);
+	}
 }
 
 function skillPath(name, file = "SKILL.md") {
@@ -720,7 +748,7 @@ await scenario("no-defer: skill block is unchanged and no deferred section appea
 
 	prepareCase({
 		plugin: true,
-		config: { version: 1, enabled: true, defaultSkillCount: 99 },
+		config: { version: 1, enabled: true, defaultSkillCount: 99, newSkillDefaultPin: "auto" },
 		data: preseedStore(),
 	});
 	const plugin = await runPi({ label: "nodefer-plugin", prompt: "hello" });
@@ -802,7 +830,7 @@ await scenario("takeover: merged block preserves native default entries byte-for
 
 	prepareCase({
 		plugin: true,
-		config: { version: 1, enabled: true, renderMode: "takeover", defaultSkillCount: 2 },
+		config: { version: 1, enabled: true, renderMode: "takeover", defaultSkillCount: 2, newSkillDefaultPin: "auto" },
 		data: preseedStore(),
 	});
 	const plugin = await runPi({ label: "takeover-plugin", prompt: "hello" });
@@ -910,6 +938,7 @@ await scenario("foreign extension: separate preserves sections.skills and takeov
 			enabled: true,
 			renderMode: "takeover",
 			defaultSkillCount: 2,
+			newSkillDefaultPin: "auto",
 		},
 		data: preseedStore(),
 	});
@@ -1142,16 +1171,43 @@ await scenario("command: non-interactive output uses stderr and never stdout", a
 	assert.equal(jsonRun.stdout.includes("alpha —"), false);
 	assert.match(jsonRun.stderr, /2 default \/ 3 deferred/);
 
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const jsonBare = await runPi({ label: "command-json-bare", prompt: "/skills", mode: "json" });
+	assertSucceeded(jsonBare);
+	assert.equal(jsonBare.requests.length, 0);
+	assertJsonStream(jsonBare.stdout);
+	assert.equal(jsonBare.stdout.includes("2 default / 3 deferred"), false);
+	assert.match(jsonBare.stderr, /2 default \/ 3 deferred/);
+
 	prepareCase({
 		plugin: true,
 		config: { version: 1, enabled: false },
 		data: preseedStore(),
 	});
+	const disabledPinBefore = readData().pins.gamma;
 	const disabledPin = await runPi({ label: "command-disabled-pin", prompt: "/skills pin gamma" });
 	assertSucceeded(disabledPin);
 	assert.equal(disabledPin.requests.length, 0);
 	assert.match(disabledPin.stderr, /disabled/);
-	assert.equal(readData().pins.gamma, undefined);
+	assert.deepEqual(readData().pins.gamma, disabledPinBefore);
+
+	prepareCase({
+		plugin: true,
+		config: { version: 1, enabled: false },
+		data: preseedStore(),
+	});
+	const jsonDisabledBefore = readData().pins.gamma;
+	const jsonDisabled = await runPi({
+		label: "command-json-disabled-pin",
+		prompt: "/skills pin gamma",
+		mode: "json",
+	});
+	assertSucceeded(jsonDisabled);
+	assert.equal(jsonDisabled.requests.length, 0);
+	assertJsonStream(jsonDisabled.stdout);
+	assert.equal(jsonDisabled.stdout.includes("disabled"), false);
+	assert.match(jsonDisabled.stderr, /disabled/);
+	assert.deepEqual(readData().pins.gamma, jsonDisabledBefore);
 });
 
 await scenario("command: RPC mode delivers notifications through the UI channel", async () => {
@@ -1175,6 +1231,439 @@ await scenario("command: RPC mode delivers notifications through the UI channel"
 		assert.match(notify.message, /2 default \/ 3 deferred/);
 		assert.equal(notify.notifyType, "info");
 		assert.equal(session.requests().length, 0);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("command: setting, pin/auto/defer and show work in print and JSON modes", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+
+	const settingRun = await runPi({ label: "setting-value", prompt: "/skills setting deferred" });
+	assertSucceeded(settingRun);
+	assert.equal(settingRun.requests.length, 0);
+	assert.equal(settingRun.stdout.trim(), "");
+	assert.equal(
+		settingRun.stderr.trim(),
+		"Default pin for new skills set to deferred. Run /reload to apply the setting.",
+	);
+	const config = readConfig();
+	assert.equal(config.version, 1);
+	assert.equal(config.defaultSkillCount, 2);
+	assert.equal(config.newSkillDefaultPin, "deferred");
+
+	const currentRun = await runPi({ label: "setting-current", prompt: "/skills setting" });
+	assertSucceeded(currentRun);
+	assert.equal(currentRun.stdout.trim(), "");
+	assert.equal(currentRun.stderr.trim(), "Current default pin for new skills: deferred.");
+
+	const showRun = await runPi({ label: "show-skill", prompt: "/skills show alpha" });
+	assertSucceeded(showRun);
+	assert.equal(showRun.requests.length, 0);
+	assert.equal(showRun.stdout.trim(), "");
+	assert.equal(
+		showRun.stderr.trim(),
+		`alpha\n${skillByName("alpha").description}\n${skillPath("alpha")}`,
+	);
+
+	const autoRun = await runPi({ label: "auto-gamma", prompt: "/skills auto gamma" });
+	assertSucceeded(autoRun);
+	assert.equal(autoRun.stdout.trim(), "");
+	assert.equal(autoRun.stderr.trim(), "gamma pinned to auto.");
+	assert.equal(readData().pins.gamma.tier, "auto");
+
+	const deferRun = await runPi({ label: "defer-delta", prompt: "/skills defer delta" });
+	assertSucceeded(deferRun);
+	assert.equal(deferRun.stdout.trim(), "");
+	assert.equal(deferRun.stderr.trim(), "delta pinned to deferred.");
+	assert.equal(readData().pins.delta.tier, "deferred");
+
+	const invalidRun = await runPi({ label: "setting-invalid", prompt: "/skills setting nope" });
+	assertSucceeded(invalidRun);
+	assert.equal(
+		invalidRun.stderr.trim(),
+		'Invalid default pin "nope". Use auto, default, or deferred.',
+	);
+
+	const unknownRun = await runPi({ label: "unknown-subcommand", prompt: "/skills bogus" });
+	assertSucceeded(unknownRun);
+	assert.equal(unknownRun.stderr.trim(), 'Unknown subcommand "bogus".');
+
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const jsonSetting = await runPi({
+		label: "json-setting",
+		prompt: "/skills setting auto",
+		mode: "json",
+	});
+	assertSucceeded(jsonSetting);
+	for (const line of jsonSetting.stdout.split("\n").filter(Boolean)) {
+		assert.doesNotThrow(() => JSON.parse(line), `stdout must remain JSONL: ${line}`);
+	}
+	assert.equal(jsonSetting.stdout.includes("Default pin for new skills"), false);
+	assert.match(
+		jsonSetting.stderr,
+		/Default pin for new skills set to auto\. Run \/reload to apply the setting\./,
+	);
+
+	const jsonShow = await runPi({
+		label: "json-show",
+		prompt: "/skills show alpha",
+		mode: "json",
+	});
+	assertSucceeded(jsonShow);
+	assert.equal(jsonShow.requests.length, 0);
+	assertJsonStream(jsonShow.stdout);
+	assert.equal(jsonShow.stdout.includes("Alpha PDF toolkit"), false);
+	assert.equal(
+		jsonShow.stderr.trim(),
+		`alpha\n${skillByName("alpha").description}\n${skillPath("alpha")}`,
+	);
+
+	const jsonPin = await runPi({
+		label: "json-pin-gamma",
+		prompt: "/skills pin gamma",
+		mode: "json",
+	});
+	assertSucceeded(jsonPin);
+	assert.equal(jsonPin.requests.length, 0);
+	assertJsonStream(jsonPin.stdout);
+	assert.equal(jsonPin.stdout.includes("gamma pinned to default"), false);
+	assert.equal(jsonPin.stderr.trim(), "gamma pinned to default.");
+	assert.equal(readData().pins.gamma.tier, "default");
+
+	const jsonDefer = await runPi({
+		label: "json-defer-beta",
+		prompt: "/skills defer beta",
+		mode: "json",
+	});
+	assertSucceeded(jsonDefer);
+	assert.equal(jsonDefer.requests.length, 0);
+	assertJsonStream(jsonDefer.stdout);
+	assert.equal(jsonDefer.stdout.includes("beta pinned to deferred"), false);
+	assert.equal(jsonDefer.stderr.trim(), "beta pinned to deferred.");
+	assert.equal(readData().pins.beta.tier, "deferred");
+
+	const jsonAuto = await runPi({
+		label: "json-auto-beta",
+		prompt: "/skills auto beta",
+		mode: "json",
+	});
+	assertSucceeded(jsonAuto);
+	assert.equal(jsonAuto.requests.length, 0);
+	assertJsonStream(jsonAuto.stdout);
+	assert.equal(jsonAuto.stdout.includes("beta pinned to auto"), false);
+	assert.equal(jsonAuto.stderr.trim(), "beta pinned to auto.");
+	assert.equal(readData().pins.beta.tier, "auto");
+});
+
+await scenario("command: non-interactive not-ready guidance and per-session warning", async () => {
+	const unsetConfig = { ...SEPARATE_CONFIG };
+	delete unsetConfig.newSkillDefaultPin;
+	prepareCase({ plugin: true, config: unsetConfig, data: preseedStore() });
+
+	const guidance = await runPi({ label: "not-ready-guidance", prompt: "/skills" });
+	assertSucceeded(guidance);
+	assert.equal(guidance.requests.length, 0);
+	assert.equal(guidance.stdout.trim(), "");
+	assert.equal(
+		guidance.stderr.trim(),
+		"pi-skills-defer is not ready: the default pin for new skills is not set. Run /skills in TUI or RPC mode to finish setup, or use /skills setting <auto|default|deferred> and /skills pin|auto|defer <skill-name>.",
+	);
+
+	const warning = await runPi({ label: "not-ready-warning", prompt: "hello" });
+	assertSucceeded(warning);
+	assert.equal(warning.requests.length, 1);
+	const warningLine = "[pi-skills-defer] Skills catalog is not ready yet. Run /skills to finish setup.";
+	assert.equal(warning.stderr.split(warningLine).length - 1, 1, warning.stderr);
+	const warningSystem = requestSystem(warning.requests[0]);
+	assert.equal(extractTagBlock(warningSystem, "pi_skills_deferred"), undefined);
+	assert.ok(extractTagBlock(warningSystem, "skills")?.includes(skillByName("alpha").description));
+	assert.equal(warning.stdout.includes("pi-skills-defer"), false);
+
+	const listDiagnostic = await runPi({ label: "not-ready-list", prompt: "/skills list" });
+	assertSucceeded(listDiagnostic);
+	assert.equal(listDiagnostic.stdout.trim(), "");
+	assert.match(listDiagnostic.stderr, /^5 skills · not ready$/m);
+	assert.match(listDiagnostic.stderr, /^alpha — pin auto$/m);
+
+	prepareCase({ plugin: true, config: unsetConfig, data: preseedStore() });
+	const jsonGuidance = await runPi({ label: "json-guidance", prompt: "/skills", mode: "json" });
+	assertSucceeded(jsonGuidance);
+	for (const line of jsonGuidance.stdout.split("\n").filter(Boolean)) {
+		assert.doesNotThrow(() => JSON.parse(line), `stdout must remain JSONL: ${line}`);
+	}
+	assert.equal(jsonGuidance.stdout.includes("pi-skills-defer is not ready"), false);
+	assert.match(
+		jsonGuidance.stderr,
+		/pi-skills-defer is not ready: the default pin for new skills is not set/,
+	);
+
+	prepareCase({ plugin: true, config: unsetConfig, data: preseedStore() });
+	const jsonWarning = await runPi({
+		label: "json-not-ready-warning",
+		prompt: "hello",
+		mode: "json",
+	});
+	assertSucceeded(jsonWarning);
+	assert.equal(jsonWarning.requests.length, 1);
+	assertJsonStream(jsonWarning.stdout);
+	assert.equal(
+		jsonWarning.stdout.includes("Skills catalog is not ready yet. Run /skills to finish setup."),
+		false,
+	);
+	const jsonWarningLine =
+		"[pi-skills-defer] Skills catalog is not ready yet. Run /skills to finish setup.";
+	assert.equal(jsonWarning.stderr.split(jsonWarningLine).length - 1, 1, jsonWarning.stderr);
+	const jsonWarningSystem = requestSystem(jsonWarning.requests[0]);
+	assert.equal(extractTagBlock(jsonWarningSystem, "pi_skills_deferred"), undefined);
+	assert.ok(extractTagBlock(jsonWarningSystem, "skills")?.includes(skillByName("alpha").description));
+});
+
+await scenario("command: RPC setting writes config and keeps the instance in passthrough", async () => {
+	const unsetConfig = { ...SEPARATE_CONFIG };
+	delete unsetConfig.newSkillDefaultPin;
+	prepareCase({ plugin: true, config: unsetConfig, data: preseedStore() });
+	const session = createRpcSession({ label: "rpc-setting" });
+	try {
+		const from = session.records.length;
+		await session.send({ id: "setting", type: "prompt", message: "/skills setting auto" });
+		const response = await session.waitFor(
+			(record) => record.type === "response" && record.id === "setting",
+			from,
+			"setting response",
+		);
+		assert.equal(response.success, true, JSON.stringify(response));
+		assert.equal(response.data?.disposition, "handled");
+		const notify = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				String(record.message).includes("Default pin for new skills"),
+			from,
+			"setting notify",
+		);
+		assert.equal(
+			notify.message,
+			"Default pin for new skills set to auto. Run /reload to apply the setting.",
+		);
+		assert.equal(notify.notifyType, "info");
+		assert.equal(readConfig().newSkillDefaultPin, "auto");
+
+		await session.promptAndWait("hello", "hello-after-setting");
+		assert.equal(session.requests().length, 1);
+		const system = requestSystem(session.requests()[0]);
+		assert.equal(extractTagBlock(system, "pi_skills_deferred"), undefined);
+		assert.ok(extractTagBlock(system, "skills")?.includes(skillByName("alpha").description));
+		const warnings = session.records.filter(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				record.notifyType === "warning",
+		);
+		assert.equal(warnings.length, 0);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("command: pin completing the catalog appends the reload hint", async () => {
+	const data = preseedStore();
+	delete data.pins.gamma;
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data });
+	const session = createRpcSession({ label: "rpc-pin-reload" });
+	try {
+		await session.promptAndWait("hello", "p1");
+		const system1 = requestSystem(session.requests()[0]);
+		assert.equal(extractTagBlock(system1, "pi_skills_deferred"), undefined);
+		const warn = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				record.notifyType === "warning",
+			0,
+			"not-ready warning",
+		);
+		assert.equal(warn.message, "Skills catalog is not ready yet. Run /skills to finish setup.");
+
+		const from = session.records.length;
+		await session.send({ id: "pin-gamma", type: "prompt", message: "/skills pin gamma" });
+		const response = await session.waitFor(
+			(record) => record.type === "response" && record.id === "pin-gamma",
+			from,
+			"pin response",
+		);
+		assert.equal(response.success, true, JSON.stringify(response));
+		const notify = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				String(record.message).includes("gamma pinned to default"),
+			from,
+			"pin notify",
+		);
+		assert.equal(notify.message, "gamma pinned to default. Run /reload to apply the changes.");
+		assert.equal(notify.notifyType, "info");
+		assert.equal(readData().pins.gamma.tier, "default");
+
+		await session.promptAndWait("again", "p2");
+		const system2 = requestSystem(session.requests()[1]);
+		assert.equal(extractTagBlock(system2, "pi_skills_deferred"), undefined);
+	} finally {
+		await session.close();
+	}
+
+	const printData = preseedStore();
+	delete printData.pins.gamma;
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: printData });
+	const printPin = await runPi({ label: "print-pin-reload", prompt: "/skills pin gamma" });
+	assertSucceeded(printPin);
+	assert.equal(printPin.requests.length, 0);
+	assert.equal(printPin.stdout.trim(), "");
+	assert.equal(printPin.stderr.trim(), "gamma pinned to default. Run /reload to apply the changes.");
+	assert.equal(readData().pins.gamma.tier, "default");
+});
+
+await scenario("command: RPC skills menu supports filter, search, clear and pinning", async () => {
+	const data = preseedStore({
+		alpha: { tier: "default", updatedAtMs: 1 },
+		beta: { tier: "auto", updatedAtMs: 1 },
+		gamma: { tier: "deferred", updatedAtMs: 1 },
+		delta: { tier: "deferred", updatedAtMs: 1 },
+		epsilon: { tier: "auto", updatedAtMs: 1 },
+	});
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data });
+	const session = createRpcSession({ label: "skills-rpc-menu" });
+	const requests = [];
+	const notifications = [];
+	try {
+		const script = [
+			(req) => {
+				assert.equal(req.title, "Skills (5/5)");
+				assert.equal(req.options[0], "Filter: all");
+				assert.equal(req.options[1], "Search: (none)");
+				assert.equal(req.options.length, 7);
+				return "Filter: all";
+			},
+			(req) => {
+				assert.equal(req.title, "Filter skills:");
+				assert.deepEqual(req.options, ["all", "default", "auto", "deferred"]);
+				return "deferred";
+			},
+			(req) => {
+				assert.equal(req.title, "Skills (2/5)");
+				assert.equal(req.options[0], "Filter: deferred");
+				assert.equal(req.options.length, 4);
+				return "Search: (none)";
+			},
+			(req) => {
+				assert.equal(req.title, "Search skills (empty clears):");
+				assert.equal(req.placeholder, "");
+				return "gamma";
+			},
+			(req) => {
+				assert.equal(req.title, "Skills (1/5)");
+				assert.equal(req.options[1], "Search: gamma");
+				assert.equal(req.options[2], "Clear search");
+				assert.ok(req.options[3].includes("gamma — deferred"));
+				return "Clear search";
+			},
+			(req) => {
+				assert.equal(req.title, "Skills (2/5)");
+				assert.equal(req.options[0], "Filter: deferred");
+				assert.equal(req.options[1], "Search: (none)");
+				return req.options.find((option) => option.includes("gamma —"));
+			},
+			(req) => {
+				assert.equal(req.title, "gamma");
+				assert.deepEqual(req.options, [
+					"Pin to default",
+					"Pin to auto",
+					"Pin to deferred",
+					"Show description",
+					"Back",
+				]);
+				return "Pin to default";
+			},
+			(req) => {
+				// gamma now has pin default, so it leaves the deferred filter.
+				assert.equal(req.title, "Skills (1/5)");
+				assert.equal(req.options[0], "Filter: deferred");
+				assert.equal(req.options.length, 3);
+				return undefined;
+			},
+		];
+		const off = session.onRecord((record) => {
+			if (record.type !== "extension_ui_request") return;
+			if (record.method === "notify") {
+				notifications.push(record);
+				return;
+			}
+			if (record.method !== "select" && record.method !== "input") return;
+			requests.push(record);
+			const handler = script.shift();
+			if (!handler) return;
+			const value = handler(record);
+			void session.send(
+				value === undefined
+					? { type: "extension_ui_response", id: record.id, cancelled: true }
+					: { type: "extension_ui_response", id: record.id, value },
+			);
+		});
+		await session.promptAndWait("/skills", "skills-menu");
+		off();
+		assert.equal(requests.length, 8);
+		assert.equal(script.length, 0);
+		assert.equal(session.requests().length, 0);
+		const pinnedNotice = notifications.find(
+			(record) => String(record.message) === "gamma pinned to default.",
+		);
+		assert.ok(pinnedNotice, `expected pin notification, got ${JSON.stringify(notifications)}`);
+		assert.equal(pinnedNotice.notifyType, "info");
+		assert.equal(readData().pins.gamma.tier, "default");
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("command: RPC skills menu reports a pin write failure", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const session = createRpcSession({ label: "skills-rpc-failure" });
+	const notifications = [];
+	try {
+		let step = 0;
+		const off = session.onRecord((record) => {
+			if (record.type !== "extension_ui_request") return;
+			if (record.method === "notify") {
+				notifications.push(record);
+				return;
+			}
+			if (record.method !== "select") return;
+			step += 1;
+			if (step === 1) {
+				const rowOption = record.options.find((option) => option.startsWith("1. "));
+				void session.send({ type: "extension_ui_response", id: record.id, value: rowOption });
+			} else if (step === 2) {
+				// A directory at data.json cannot be replaced by renameSync, so the write fails.
+				const dataPath = join(AGENT, "pi-skills-defer", "data.json");
+				rmSync(dataPath, { force: true });
+				mkdirSync(dataPath);
+				void session.send({
+					type: "extension_ui_response",
+					id: record.id,
+					value: "Pin to deferred",
+				});
+			} else {
+				void session.send({ type: "extension_ui_response", id: record.id, cancelled: true });
+			}
+		});
+		await session.promptAndWait("/skills", "skills-rpc-failure");
+		off();
+		const errorNotice = notifications.find((record) => record.notifyType === "error");
+		assert.ok(errorNotice, `expected an error notification, got ${JSON.stringify(notifications)}`);
+		assert.ok(
+			String(errorNotice.message).startsWith("The pin was not saved: "),
+			errorNotice.message,
+		);
 	} finally {
 		await session.close();
 	}
@@ -1255,7 +1744,7 @@ await scenario("compaction: session_compact is an epoch boundary and no mid-sess
 	}
 });
 
-await scenario("pin/unpin: commands change tiers at the next epoch", async () => {
+await scenario("pin/auto: commands change tiers at the next epoch", async () => {
 	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
 
 	const pinRun = await runPi({ label: "pin-command", prompt: "/skills pin gamma" });
@@ -1281,22 +1770,23 @@ await scenario("pin/unpin: commands change tiers at the next epoch", async () =>
 	assert.ok(pinnedDeferred.includes("<name>delta</name>"));
 	assert.ok(pinnedDeferred.includes("<name>epsilon</name>"));
 
-	const unpinRun = await runPi({ label: "unpin-command", prompt: "/skills unpin gamma" });
-	assertSucceeded(unpinRun);
-	assert.equal(unpinRun.requests.length, 0);
-	assert.match(unpinRun.stderr, /gamma now follows the automatic tier/);
-	assert.equal(readData().pins.gamma.tier, null);
+	const autoRun = await runPi({ label: "auto-command", prompt: "/skills auto gamma" });
+	assertSucceeded(autoRun);
+	assert.equal(autoRun.requests.length, 0);
+	assert.equal(autoRun.stdout.trim(), "");
+	assert.match(autoRun.stderr, /gamma pinned to auto/);
+	assert.equal(readData().pins.gamma.tier, "auto");
 
-	const unpinnedRun = await runPi({ label: "unpinned-prompt", prompt: "hello" });
-	assertSucceeded(unpinnedRun);
-	assert.equal(unpinnedRun.requests.length, 1);
-	const unpinnedSystem = requestSystem(unpinnedRun.requests[0]);
-	const unpinnedNative = extractTagBlock(unpinnedSystem, "skills");
-	const unpinnedDeferred = extractTagBlock(unpinnedSystem, "pi_skills_deferred");
-	assert.ok(unpinnedNative);
-	assert.ok(unpinnedDeferred);
-	assert.equal(unpinnedNative.includes(skillByName("gamma").description), false);
-	assert.ok(unpinnedDeferred.includes("<name>gamma</name>"));
+	const autoPromptRun = await runPi({ label: "auto-prompt", prompt: "hello" });
+	assertSucceeded(autoPromptRun);
+	assert.equal(autoPromptRun.requests.length, 1);
+	const autoSystem = requestSystem(autoPromptRun.requests[0]);
+	const autoNative = extractTagBlock(autoSystem, "skills");
+	const autoDeferred = extractTagBlock(autoSystem, "pi_skills_deferred");
+	assert.ok(autoNative);
+	assert.ok(autoDeferred);
+	assert.equal(autoNative.includes(skillByName("gamma").description), false);
+	assert.ok(autoDeferred.includes("<name>gamma</name>"));
 
 	const baselinePinnedSubset = await baselineSubset(["alpha", "gamma"], {
 		label: "pin-baseline-alpha-gamma",
@@ -1309,7 +1799,7 @@ await scenario("pin/unpin: commands change tiers at the next epoch", async () =>
 	const baselineTwo = await baselineSubset(DEFAULT_NAMES, { label: "pin-baseline-two" });
 	assertSucceeded(baselineTwo);
 	assert.equal(
-		unpinnedNative,
+		autoNative,
 		extractTagBlock(requestSystem(baselineTwo.requests[0]), "skills"),
 	);
 });
@@ -1323,7 +1813,10 @@ await scenario("session switch: session_start is an epoch boundary and flushes p
 			alpha: { useCount: 2, lastUsedAtMs: old, firstSeenAtMs: old },
 			gamma: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: old },
 		},
-		pins: {},
+		pins: {
+			alpha: { tier: "auto", updatedAtMs: 1 },
+			gamma: { tier: "auto", updatedAtMs: 1 },
+		},
 	};
 	prepareCase({
 		plugin: true,
@@ -1392,6 +1885,36 @@ await scenario("structural change: a newly discovered skill enters the deferred 
 	assert.equal(native.includes(ZETA.description), false);
 });
 
+await scenario("structural change: a newly discovered skill without a pin passes through and warns", async () => {
+	const data = preseedStore();
+	delete data.pins.zeta;
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data });
+	const before = await runPi({ label: "new-skill-before", prompt: "hello" });
+	assertSucceeded(before);
+	assert.equal(before.requests.length, 1);
+	assert.ok(
+		extractTagBlock(requestSystem(before.requests[0]), "pi_skills_deferred")?.includes(
+			"<name>gamma</name>",
+		),
+	);
+
+	const zetaDir = join(AGENT, "skills", ZETA.name);
+	mkdirSync(zetaDir, { recursive: true });
+	writeFileSync(join(zetaDir, "SKILL.md"), skillContent(ZETA), "utf8");
+	const after = await runPi({ label: "new-skill-after", prompt: "hello" });
+	assertSucceeded(after);
+	const system = requestSystem(after.requests[0]);
+	assert.equal(extractTagBlock(system, "pi_skills_deferred"), undefined);
+	const native = extractTagBlock(system, "skills");
+	assert.ok(native);
+	assert.ok(native.includes(skillByName("alpha").description));
+	assert.ok(native.includes(ZETA.description));
+	assert.match(
+		after.stderr,
+		/\[pi-skills-defer\] Skills catalog is not ready yet\. Run \/skills to finish setup\./,
+	);
+});
+
 await scenario("stability: separate CLI runs send byte-identical requests", async () => {
 	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
 	const runA = await runPi({ label: "stability-a", prompt: "hello" });
@@ -1426,7 +1949,7 @@ await probe(
 			plugin: true,
 			skills: [nameSkill],
 			config: { ...SEPARATE_CONFIG, defaultSkillCount: 0 },
-			data: preseedStore(),
+			data: preseedStore({ r: { tier: "auto", updatedAtMs: 1 } }),
 		});
 		const nameRun = await runPi({
 			label: "probe-l1-name",
@@ -1453,7 +1976,7 @@ await probe(
 			plugin: true,
 			skills: [triggerSkill],
 			config: { ...SEPARATE_CONFIG, defaultSkillCount: 0 },
-			data: preseedStore(),
+			data: preseedStore({ "trigger-target": { tier: "auto", updatedAtMs: 1 } }),
 		});
 		const triggerRun = await runPi({
 			label: "probe-l1-trigger",
@@ -1492,7 +2015,11 @@ await probe(
 				mmm: { useCount: 5, lastUsedAtMs: REFERENCE_NOW, firstSeenAtMs: old },
 				zzz: { useCount: 10, lastUsedAtMs: REFERENCE_NOW, firstSeenAtMs: old },
 			},
-			pins: {},
+			pins: {
+				aaa: { tier: "auto", updatedAtMs: 1 },
+				mmm: { tier: "auto", updatedAtMs: 1 },
+				zzz: { tier: "auto", updatedAtMs: 1 },
+			},
 		};
 		prepareCase({ plugin: false, skills });
 		const baseline = await runPi({ label: "probe-order-baseline", prompt: "hello" });
