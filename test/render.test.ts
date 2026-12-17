@@ -6,7 +6,7 @@ import {
 	renderDeferredSection,
 	resolveFileReadTool,
 } from "../src/render.ts";
-import { renderTakeoverSection } from "../src/takeover.ts";
+import { mergeTakeoverSection, renderTakeoverSection } from "../src/takeover.ts";
 import type { SkillInfo } from "../src/types.ts";
 
 function skill(name: string, extra: Partial<SkillInfo> = {}): SkillInfo {
@@ -123,9 +123,73 @@ describe("renderTakeoverSection", () => {
 		expect(renderTakeoverSection([], [skill("gamma")], "read", "NOTICE")).toBeUndefined();
 	});
 
+	it("fails open when pi's renderer throws", () => {
+		const bad = skill("alpha");
+		Object.defineProperty(bad, "description", {
+			get() {
+				throw new Error("renderer failure");
+			},
+		});
+		expect(renderTakeoverSection([bad], [skill("gamma")], "read", "NOTICE")).toBeUndefined();
+	});
+
 	it("uses the bash wording when bash is the reader", () => {
 		const section = renderTakeoverSection([skill("alpha")], [skill("gamma")], "bash", "NOTICE");
 		expect(section).toContain("Use bash to load a skill's file when the task matches its description.");
+	});
+});
+
+describe("mergeTakeoverSection", () => {
+	const defaults = [skill("alpha")];
+	const deferred = [skill("gamma")];
+
+	it("accepts pi's native output for every reader mode", () => {
+		for (const reader of ["read", "bash", "indirect"] as const) {
+			const native = formatSkillsForPrompt(defaults as never, reader).trim();
+			const merged = mergeTakeoverSection(native, deferred, reader, "NOTICE");
+			expect(merged).toBeDefined();
+			expect(merged).toContain("NOTICE");
+			expect(merged).toContain("<name>gamma</name>");
+		}
+	});
+
+	it("fails open when the three-line header drifts", () => {
+		const native = formatSkillsForPrompt(defaults as never, "read").trim();
+		const drifted = native.replace(
+			"Use the read tool to load a skill's file",
+			"Use the read tool to load a file",
+		);
+		expect(mergeTakeoverSection(drifted, deferred, "read", "NOTICE")).toBeUndefined();
+	});
+
+	it("fails open when the native header belongs to another reader mode", () => {
+		const native = formatSkillsForPrompt(defaults as never, "bash").trim();
+		expect(mergeTakeoverSection(native, deferred, "read", "NOTICE")).toBeUndefined();
+	});
+
+	it("fails open when the anchor tags are missing, duplicated, or misordered", () => {
+		const native = formatSkillsForPrompt(defaults as never, "read").trim();
+		expect(
+			mergeTakeoverSection(native.replace("<available_skills>", "<skills>"), deferred, "read", "N"),
+		).toBeUndefined();
+		expect(
+			mergeTakeoverSection(`${native}\n<available_skills>`, deferred, "read", "N"),
+		).toBeUndefined();
+		expect(
+			mergeTakeoverSection(native.replace("</available_skills>", "</available_skills>\n</available_skills>"), deferred, "read", "N"),
+		).toBeUndefined();
+		expect(
+			mergeTakeoverSection(
+				native.replace("<available_skills>", "TEMP").replace("</available_skills>", "<available_skills>"),
+				deferred,
+				"read",
+				"N",
+			),
+		).toBeUndefined();
+	});
+
+	it("fails open on empty native output", () => {
+		expect(mergeTakeoverSection("", deferred, "read", "NOTICE")).toBeUndefined();
 	});
 });
 
@@ -145,5 +209,23 @@ describe("buildNotice", () => {
 		expect(buildNotice("separate", "bash")).toContain("bash");
 		expect(buildNotice("separate", "indirect")).not.toContain("the read tool");
 		expect(buildNotice("separate", "read")).toContain("the read tool");
+	});
+
+	it("uses the finalized separate wording for read", () => {
+		expect(buildNotice("separate", "read")).toBe(
+			"The following skills are listed by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then use the read tool to load a skill's file when the task matches its description.",
+		);
+	});
+
+	it("uses the finalized takeover wording for bash", () => {
+		expect(buildNotice("takeover", "bash")).toBe(
+			"Some skills in this list are shown by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then use bash to load a skill's file when the task matches its description.",
+		);
+	});
+
+	it("uses the finalized indirect wording", () => {
+		expect(buildNotice("separate", "indirect")).toBe(
+			"The following skills are listed by name only: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then load a skill's file when the task matches its description.",
+		);
 	});
 });

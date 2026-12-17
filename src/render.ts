@@ -7,9 +7,9 @@ const OPEN_TAG = "<available_skills>";
 const CLOSE_TAG = "</available_skills>";
 
 const LOAD_HINT = {
-	read: "use the read tool to load its file",
-	bash: "use bash to load its file",
-	indirect: "load its file with the available file-reading tool",
+	read: "use the read tool to load a skill's file when the task matches its description",
+	bash: "use bash to load a skill's file when the task matches its description",
+	indirect: "load a skill's file when the task matches its description",
 } satisfies Record<FileReadTool, string>;
 
 /**
@@ -45,14 +45,15 @@ export function escapeXml(value: string): string {
 /**
  * The explanation shown next to name-only skills.
  *
- * It names the reader pi will actually use, so the model is not told to reach
- * for a tool that is not available.
+ * The scope sentence and the loading sentence mirror pi's own system prompt;
+ * the reading hint names the reader pi will actually use, so the model is not
+ * told to reach for a tool that is not available.
  */
 export function buildNotice(mode: RenderMode, reader: FileReadTool): string {
 	const cause =
 		mode === "takeover"
 			? "Some skills in this list are shown by name only"
-			: "The skills below are listed by name only";
+			: "The following skills are listed by name only";
 	return `${cause}: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then ${LOAD_HINT[reader]}.`;
 }
 
