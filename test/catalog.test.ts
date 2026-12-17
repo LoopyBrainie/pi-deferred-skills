@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify } from "../src/catalog.ts";
+import { classify, skillSetFingerprint } from "../src/catalog.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { emptyStore, setPin } from "../src/store.ts";
 import type { SkillInfo, StoreData, Tier } from "../src/types.ts";
@@ -137,5 +137,67 @@ describe("classify", () => {
 		const withoutPin = classify([skill("alpha")], storeWith({}), DEFAULT_CONFIG, 0);
 		expect(withTombstone.tierByName.get("alpha")).toBe(withoutPin.tierByName.get("alpha"));
 		expect(withTombstone.defaultNames).toEqual(withoutPin.defaultNames);
+	});
+
+	it("keeps the input discovery order in defaultNames and deferredNames", () => {
+		const result = classify(
+			[skill("beta"), skill("alpha"), skill("gamma")],
+			emptyStore(),
+			{ ...DEFAULT_CONFIG, defaultSkillCount: 0 },
+			0,
+		);
+		expect(result.deferredNames).toEqual(["beta", "alpha", "gamma"]);
+	});
+
+	it("keeps pinned defaults when pinned defaults exceed the slot count", () => {
+		const store = storeWith({}, { beta: "default", gamma: "default" });
+		const result = classify(
+			[skill("alpha"), skill("beta"), skill("gamma")],
+			store,
+			{ ...DEFAULT_CONFIG, defaultSkillCount: 1 },
+			0,
+		);
+		expect([...result.tierByName.entries()]).toEqual([
+			["alpha", "deferred"],
+			["beta", "default"],
+			["gamma", "default"],
+		]);
+	});
+
+	it("keeps pinned defaults when defaultSkillCount is zero", () => {
+		const store = storeWith({}, { alpha: "default" });
+		const result = classify(
+			[skill("alpha"), skill("beta")],
+			store,
+			{ ...DEFAULT_CONFIG, defaultSkillCount: 0 },
+			0,
+		);
+		expect(result.tierByName.get("alpha")).toBe("default");
+		expect(result.tierByName.get("beta")).toBe("deferred");
+	});
+});
+
+describe("skillSetFingerprint", () => {
+	it("is independent of the input order", () => {
+		const first = [skill("alpha"), skill("beta", { filePath: "/x/b/SKILL.md" })];
+		const second = [...first].reverse();
+		expect(skillSetFingerprint(first)).toBe(skillSetFingerprint(second));
+	});
+
+	it("changes when the skill set or its paths change", () => {
+		const base = [skill("alpha"), skill("beta")];
+		expect(skillSetFingerprint([...base, skill("gamma")])).not.toBe(skillSetFingerprint(base));
+		expect(
+			skillSetFingerprint([skill("alpha"), skill("beta", { filePath: "/moved/b/SKILL.md" })]),
+		).not.toBe(skillSetFingerprint(base));
+		expect(
+			skillSetFingerprint([skill("alpha"), skill("beta", { disableModelInvocation: true })]),
+		).not.toBe(skillSetFingerprint(base));
+	});
+
+	it("does not change for a description-only edit", () => {
+		expect(
+			skillSetFingerprint([skill("alpha", { description: "changed" }), skill("beta")]),
+		).toBe(skillSetFingerprint([skill("alpha"), skill("beta")]));
 	});
 });

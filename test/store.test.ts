@@ -8,6 +8,7 @@ import {
 	emptyDelta,
 	emptyStore,
 	markSeen,
+	mergeDeltas,
 	protectionBoost,
 	readStore,
 	recordUse,
@@ -278,5 +279,30 @@ describe("scoreOf", () => {
 	it("gives a fresh skill a positive score even without usage", () => {
 		const entry = { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: 0 };
 		expect(scoreOf(entry, day, DEFAULT_CONFIG)).toBeGreaterThan(0);
+	});
+});
+
+describe("mergeDeltas", () => {
+	it("lets the later delta win a same-millisecond pin conflict", () => {
+		const older = emptyDelta();
+		older.pins.set("alpha", { tier: "default", updatedAtMs: 1_000 });
+		const newer = emptyDelta();
+		newer.pins.set("alpha", { tier: null, updatedAtMs: 1_000 });
+
+		expect(mergeDeltas(older, newer).pins.get("alpha")?.tier).toBeNull();
+		expect(mergeDeltas(newer, older).pins.get("alpha")?.tier).toBe("default");
+	});
+
+	it("adds usage increments and keeps the newest timestamp", () => {
+		const first = emptyDelta();
+		first.usage.set("alpha", { useCount: 1, lastUsedAtMs: 100, firstSeenAtMs: 50 });
+		const second = emptyDelta();
+		second.usage.set("alpha", { useCount: 2, lastUsedAtMs: 200, firstSeenAtMs: 10 });
+
+		expect(mergeDeltas(first, second).usage.get("alpha")).toEqual({
+			useCount: 3,
+			lastUsedAtMs: 200,
+			firstSeenAtMs: 10,
+		});
 	});
 });

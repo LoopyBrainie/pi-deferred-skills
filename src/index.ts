@@ -108,8 +108,10 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 			// Changes made while the write was in flight are still pending.
 			store = applyDelta(merged, delta);
 		} catch (error) {
-			// Put the changes back so the next flush retries them.
-			delta = mergeDeltas(delta, pending);
+			// Put the changes back so the next flush retries them. The pending
+			// batch is older than anything recorded while the write was in flight,
+			// so it goes first and a same-millisecond pin conflict favours `delta`.
+			delta = mergeDeltas(pending, delta);
 			throw error;
 		}
 	}
@@ -139,7 +141,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 
 	function classificationFor(list: SkillInfo[]): Classification {
 		const currentFingerprint = skillSetFingerprint(list);
-		if (classification && currentFingerprint === fingerprint) return classification;
+		if (!epochDirty && classification && currentFingerprint === fingerprint) return classification;
 		if (config.enabled) markSeenSkills(list);
 		classification = classify(list, store, config, Date.now());
 		fingerprint = currentFingerprint;
@@ -178,6 +180,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		delta.pins.set(name, entry);
 		epochDirty = true;
 		classification = undefined;
+		searchIndex = undefined;
 		await flushStore();
 	}
 
@@ -221,6 +224,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		// A compaction ends the current cache epoch: recompute the tiers so a
 		// skill used since the session started can be promoted.
 		epochDirty = true;
+		searchIndex = undefined;
 	});
 
 	pi.on("before_agent_start", async (event) => {
@@ -288,12 +292,12 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.on("tool_result", async (event) => {
+	pi.on("tool_result", async (event, ctx) => {
 		// `tool_result` carries the arguments and only fires for calls that
 		// actually ran. A read that failed did not load the skill.
 		if (event.isError) return;
 		const now = Date.now();
-		for (const name of detectSkillUsage(skills, event.toolName, event.input)) {
+		for (const name of detectSkillUsage(skills, event.toolName, event.input, ctx.cwd)) {
 			noteUse(name, now);
 		}
 	});
@@ -304,6 +308,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async () => {
 		await flushStoreOrWarn();
+		searchIndex = undefined;
 	});
 
 	if (config.enabled) {
@@ -366,13 +371,14 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		getArgumentCompletions: (prefix) => completeSkillsCommand(prefix),
 		handler: async (args, ctx) => {
 			// `ctx.getSystemPromptOptions()` reports pi's base options, which
-			// still hold every skill, including the deferred ones.
-			const visible = toSkillInfos(ctx.getSystemPromptOptions().skills ?? []).filter(
-				(skill) => !skill.disableModelInvocation,
-			);
+			// still hold every skill, including the deferred ones. Keep the full
+			// list for the classification fingerprint so a read-only command
+			// cannot diverge from `before_agent_start` and trigger a recompute.
+			const allSkills = toSkillInfos(ctx.getSystemPromptOptions().skills ?? []);
+			const visible = allSkills.filter((skill) => !skill.disableModelInvocation);
 			await handleSkillsCommand(args, ctx, {
 				visible,
-				current: classificationFor(visible),
+				current: classificationFor(allSkills),
 				store,
 				enabled: config.enabled,
 				setPin,

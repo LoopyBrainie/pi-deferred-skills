@@ -2,9 +2,9 @@ import { scoreOf } from "./store.ts";
 import type { Config, SkillInfo, StoreData, Tier } from "./types.ts";
 
 export interface Classification {
-	/** Skills that keep their full description, in render order. */
+	/** Skills that keep their full description, in discovery order. */
 	defaultNames: string[];
-	/** Skills listed by name only, in render order. */
+	/** Skills listed by name only, in discovery order. */
 	deferredNames: string[];
 	/** Tier per visible skill. */
 	tierByName: Map<string, Tier>;
@@ -49,9 +49,6 @@ export function classify(
 	const pinnedDefault = candidates.filter(
 		(candidate) => data.pins[candidate.skill.name]?.tier === "default",
 	);
-	const pinnedDeferred = candidates.filter(
-		(candidate) => data.pins[candidate.skill.name]?.tier === "deferred",
-	);
 	// A tombstone (an explicit unpin) means "no pin": the skill is automatic.
 	const automatic = candidates.filter((candidate) => {
 		const pin = data.pins[candidate.skill.name];
@@ -80,25 +77,23 @@ export function classify(
 	const defaultNames: string[] = [];
 	const deferredNames: string[] = [];
 
-	for (const candidate of pinnedDefault) {
-		tierByName.set(candidate.skill.name, "default");
-		defaultNames.push(candidate.skill.name);
-	}
-	for (const candidate of automatic) {
-		if (chosen.has(candidate.skill.name)) {
-			tierByName.set(candidate.skill.name, "default");
-			defaultNames.push(candidate.skill.name);
-		}
-	}
-	for (const candidate of pinnedDeferred) {
-		tierByName.set(candidate.skill.name, "deferred");
-		deferredNames.push(candidate.skill.name);
-	}
-	for (const candidate of automatic) {
-		if (!chosen.has(candidate.skill.name)) {
-			tierByName.set(candidate.skill.name, "deferred");
-			deferredNames.push(candidate.skill.name);
-		}
+	// The score ranking only decides which automatic skills get a slot; both
+	// lists keep the discovery order pi passed in, which is the order the
+	// renderer uses.
+	for (const candidate of candidates) {
+		const name = candidate.skill.name;
+		const pin = data.pins[name];
+		const tier: Tier =
+			pin?.tier === "default"
+				? "default"
+				: pin?.tier === "deferred"
+					? "deferred"
+					: chosen.has(name)
+						? "default"
+						: "deferred";
+		tierByName.set(name, tier);
+		if (tier === "default") defaultNames.push(name);
+		else deferredNames.push(name);
 	}
 
 	return { defaultNames, deferredNames, tierByName, scores };

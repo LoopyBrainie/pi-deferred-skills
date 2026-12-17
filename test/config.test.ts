@@ -53,4 +53,10 @@ describe("resolveConfig", () => {
 	it("rejects a non-positive halfLifeDays", () => {
 		expect(resolveConfig({ halfLifeDays: 0 }).halfLifeDays).toBe(DEFAULT_CONFIG.halfLifeDays);
 	});
+
+	it("ignores a configuration file written by an unknown version", () => {
+		expect(resolveConfig({ version: 2, enabled: false, defaultSkillCount: 1 })).toEqual(
+			DEFAULT_CONFIG,
+		);
+	});
 });

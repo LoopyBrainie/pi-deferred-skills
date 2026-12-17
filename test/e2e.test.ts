@@ -14,7 +14,7 @@ import type { Extension, ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function makeSkill(name: string, description: string) {
+function makeSkill(name: string, description: string, disableModelInvocation = false) {
 	const filePath = `/skills/${name}/SKILL.md`;
 	return {
 		name,
@@ -22,7 +22,7 @@ function makeSkill(name: string, description: string) {
 		filePath,
 		baseDir: `/skills/${name}`,
 		sourceInfo: createSyntheticSourceInfo(filePath, { source: "test" }),
-		disableModelInvocation: false,
+		disableModelInvocation,
 	};
 }
 
@@ -37,6 +37,7 @@ interface HarnessOptions {
 	renderMode?: "separate" | "takeover";
 	enabled?: boolean;
 	store?: unknown;
+	skills?: ReturnType<typeof makeSkill>[];
 }
 
 /**
@@ -82,11 +83,12 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 
 	await runner.emit({ type: "session_start", reason: "startup" } as never);
 
-	const skills = [
-		makeSkill("alpha", "Extract text and tables from PDF files."),
-		makeSkill("beta", "Convert spreadsheets between CSV and other formats."),
-		makeSkill("gamma", "Run database migrations against a local database."),
-	];
+	const skills =
+		options.skills ?? [
+			makeSkill("alpha", "Extract text and tables from PDF files."),
+			makeSkill("beta", "Convert spreadsheets between CSV and other formats."),
+			makeSkill("gamma", "Run database migrations against a local database."),
+		];
 
 	return { runner, skills, agentDir };
 }
@@ -94,17 +96,30 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 async function runBeforeAgentStart(
 	harnessValue: Harness,
 	selectedTools = ["read", "bash", "edit", "write"],
+	skills = harnessValue.skills,
 ) {
 	return harnessValue.runner.emitBeforeAgentStart(
 		{ messageType: "user", prompt: "hello", images: undefined },
 		{
 			cwd: projectRoot,
-			skills: harnessValue.skills,
+			skills,
 			selectedTools,
 			hiddenTools: [],
 			sections: {},
 		},
 	);
+}
+
+async function runSkillsCommand(harnessValue: Harness, args: string, skills = harnessValue.skills) {
+	const messages: string[] = [];
+	const command = harnessValue.runner.getRegisteredCommands().find((entry) => entry.name === "skills");
+	expect(command).toBeDefined();
+	await command?.handler(args, {
+		hasUI: true,
+		ui: { notify: (message: string) => messages.push(message) },
+		getSystemPromptOptions: () => ({ skills }),
+	} as never);
+	return messages;
 }
 
 function readStore(harnessValue: Harness) {
@@ -124,6 +139,18 @@ async function emitRead(harnessValue: Harness, path: string, isError = false) {
 		content: [],
 		isError,
 	} as never);
+}
+
+function staleUsageStore(nowMs: number) {
+	const old = nowMs - 60 * 24 * 60 * 60 * 1_000;
+	return {
+		version: 1,
+		usage: {
+			alpha: { useCount: 2, lastUsedAtMs: old, firstSeenAtMs: old },
+			beta: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: old },
+		},
+		pins: {},
+	};
 }
 
 describe("e2e: the package loads through pi's own extension loader", () => {
@@ -330,5 +357,88 @@ describe("e2e: reading a skill file is recorded as usage", () => {
 		await value.runner.emit({ type: "agent_settled", aborted: false } as never);
 
 		expect(readStore(value).usage.beta?.useCount).toBe(0);
+	});
+});
+
+describe("e2e: epoch and fingerprint boundaries", () => {
+	it("recomputes tiers when /skills is read after a compaction", async () => {
+		const skills = [
+			makeSkill("alpha", "Extract text and tables from PDF files."),
+			makeSkill("beta", "Convert spreadsheets between CSV and other formats."),
+		];
+		const value = await harness({
+			defaultSkillCount: 1,
+			store: staleUsageStore(Date.now()),
+			skills,
+		});
+		const first = await runBeforeAgentStart(value);
+		expect(first.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha"]);
+
+		await emitRead(value, "/skills/beta/SKILL.md");
+		await value.runner.emit({ type: "session_compact" } as never);
+
+		const messages = await runSkillsCommand(value, "list", skills);
+		expect(messages.join("\n")).toContain("beta — default");
+		expect(messages.join("\n")).toContain("alpha — deferred");
+
+		const second = await runBeforeAgentStart(value);
+		expect(second.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["beta"]);
+	});
+
+	it("does not promote skills when a read-only /skills command runs with a hidden skill present", async () => {
+		const skills = [
+			makeSkill("alpha", "Extract text and tables from PDF files."),
+			makeSkill("beta", "Convert spreadsheets between CSV and other formats."),
+			makeSkill("hidden", "Hidden from model invocation.", true),
+		];
+		const value = await harness({
+			defaultSkillCount: 1,
+			store: staleUsageStore(Date.now()),
+			skills,
+		});
+		const first = await runBeforeAgentStart(value);
+		expect(first.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha", "hidden"]);
+
+		await emitRead(value, "/skills/beta/SKILL.md");
+		const messages = await runSkillsCommand(value, "list", skills);
+		expect(messages.join("\n")).toContain("alpha — default");
+		expect(messages.join("\n")).toContain("beta — deferred");
+
+		const second = await runBeforeAgentStart(value);
+		expect(second.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha", "hidden"]);
+	});
+
+	it("recomputes tiers when the skill set changes within one process", async () => {
+		const skills = [
+			makeSkill("alpha", "Extract text and tables from PDF files."),
+			makeSkill("beta", "Convert spreadsheets between CSV and other formats."),
+		];
+		const value = await harness({
+			defaultSkillCount: 1,
+			store: staleUsageStore(Date.now()),
+			skills,
+		});
+		const first = await runBeforeAgentStart(value);
+		expect(first.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha"]);
+
+		const gamma = makeSkill("gamma", "Run database migrations against a local database.");
+		const second = await runBeforeAgentStart(value, undefined, [...skills, gamma]);
+		expect(second.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["gamma"]);
+	});
+
+	it("flushes pending usage on session_shutdown", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		await runBeforeAgentStart(value);
+		await emitRead(value, "/skills/beta/SKILL.md");
+		await value.runner.emit({ type: "session_shutdown" } as never);
+		expect(readStore(value).usage.beta?.useCount).toBe(1);
+	});
+
+	it("flushes pending usage before re-reading the store on session_start", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		await runBeforeAgentStart(value);
+		await emitRead(value, "/skills/beta/SKILL.md");
+		await value.runner.emit({ type: "session_start", reason: "startup" } as never);
+		expect(readStore(value).usage.beta?.useCount).toBe(1);
 	});
 });

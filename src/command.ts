@@ -62,6 +62,11 @@ export async function handleSkillsCommand(
 	const subcommand = trimmed.split(/\s+/)[0] ?? "";
 	const argument = trimmed.split(/\s+/).slice(1).join(" ").trim();
 
+	if (trimmed !== "" && !SUBCOMMANDS.includes(subcommand)) {
+		emit(ctx, `Unknown subcommand "${subcommand}".`, "error");
+		return;
+	}
+
 	if (subcommand === "pin" || subcommand === "defer" || subcommand === "unpin") {
 		if (!state.enabled) {
 			emit(ctx, "pi-skills-defer is disabled in its configuration.", "warning");
@@ -105,11 +110,7 @@ export async function handleSkillsCommand(
 		return;
 	}
 
-	if (subcommand === "list" || (!ctx.hasUI && trimmed !== "")) {
-		if (subcommand !== "list") {
-			emit(ctx, `Unknown subcommand "${subcommand}".`, "error");
-			return;
-		}
+	if (subcommand === "list") {
 		emit(ctx, describeCatalog(state), "info");
 		return;
 	}

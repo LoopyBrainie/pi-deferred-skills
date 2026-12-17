@@ -111,4 +111,36 @@ describe("command: where the output goes", () => {
 		expect(streams.stdout).toEqual([]);
 		streams.restore();
 	});
+
+	it("reports an unknown subcommand in TUI mode instead of opening the picker", async () => {
+		const { ctx, notify } = createContext(true);
+		await handleSkillsCommand("bogus", ctx, {
+			visible,
+			current,
+			store: emptyStore(),
+			enabled: true,
+			setPin: async () => {},
+		});
+		expect(notify).toHaveBeenCalledWith('Unknown subcommand "bogus".', "error");
+		expect(ctx.ui.select).not.toHaveBeenCalled();
+	});
+
+	it("reports a pin that could not be saved and does not claim success", async () => {
+		const { ctx, notify } = createContext(false);
+		const streams = captureStreams();
+		await handleSkillsCommand("pin pdf-tools", ctx, {
+			visible,
+			current,
+			store: emptyStore(),
+			enabled: true,
+			setPin: async () => {
+				throw new Error("disk full");
+			},
+		});
+		expect(notify).not.toHaveBeenCalled();
+		const output = streams.stderr.join("");
+		expect(output).toContain("The pin was not saved: disk full");
+		expect(output).not.toContain("pdf-tools pinned to default");
+		streams.restore();
+	});
 });
