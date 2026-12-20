@@ -22,10 +22,15 @@ installs `@earendil-works/pi-coding-agent@1.10.0` with
 `bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0`. The
 published CLI entry point has a `#!/usr/bin/env node` shebang, so the image
 replaces the generated symlink with a small wrapper that runs the same bundle
-through `bun`. The package itself is copied to `/opt/pi-skills-defer` and
-installed into `/root/.pi/agent` with `pi install`; `models.json` configures
-the `openrouter-free` Responses provider (`openrouter/free`, context window
-200000, key from `$OPENROUTER_API_KEY`) and the default model.
+through `bun`. It then runs `model-package/scripts/prepare-assets.mjs
+--assets-only` against the checked-in manifest to download the pinned
+semantic model and compile `vocab.bin` into `/opt/pi-skills-defer-model`
+(validating file sizes and SHA-256 hashes), and removes the temporary script
+and manifest. The package itself (including `test/fixtures/trigger-eval.json`)
+is copied to `/opt/pi-skills-defer` and installed into `/root/.pi/agent` with
+`pi install`; `models.json` configures the `openrouter-free` Responses provider
+(`openrouter/free`, context window 200000, key from `$OPENROUTER_API_KEY`) and
+the default model.
 
 ## Interactive manual test
 
@@ -95,18 +100,20 @@ the RPC skills menu (filter/search/clear/pin/write failure), compaction,
 pin/auto and session-switch epochs, model switching, structural skill changes
 (including a newly discovered skill without a pin entering passthrough), and
 cross-run byte stability. They also cover the automatic
-`<system-availability-update>` push (9 scenarios): model-gated roles and push
+`<system-availability-update>` push (11 scenarios): model-gated roles and push
 output for both protocols, `fullLimit` overflow and `0` (name-only only),
 `/skill:` whole-turn skip versus stale blocks,
 no-match/passthrough/`forceSystemPrompt`/no-reader skips, multi-turn full and
 name-only dedupe with upgrade, `skills_search` tool-result dedupe, resend after
-compaction, and the Responses tool loop. Custom-message negatives,
+compaction, the Responses tool loop, semantic `modelDir` supplement with
+multi-turn dedupe (`天文学` → `omega` over completions and responses RPC), and
+invalid `modelDir` warning once while lexical matching still pushes. Custom-message negatives,
 custom-trigger checks, `/reload`/resume/fork and `context_edit` dedupe are
 covered by `test/e2e.test.ts` and are intentionally absent here.
 
-Recorded clean-container result (2026-12-20, pi 1.10.0): 38/38 core scenarios
-and 3/3 strict probes passed, `report.json` `ok: true`, `maxRequestBytes: 8971`,
-exit code 0; `requestBytes` lists every captured request's raw byte size.
+Recorded clean-container result (2026-12-20, pi 1.10.0): 40/40 core scenarios
+and 3/3 strict probes passed, `report.json` `ok: true`, exit code 0;
+`requestBytes` lists every captured request's raw byte size.
 
 For non-interactive commands, print mode keeps stdout empty and JSON mode keeps
 stdout as parseable JSONL with no plugin text; command output and the per-session
@@ -135,6 +142,39 @@ which matched skills it read directly. Observation results are recorded in
 `pi-skills-defer-设计.md` §10 and do not gate default tests. See
 [`../README.md`](../README.md) and the design doc §10 for the current
 authorization/verification status.
+
+## Semantic evaluation
+
+`run-semantic-eval.mjs` runs the production trigger pipeline inside the image
+against the 331 installed ECC skills and `test/fixtures/trigger-eval.json`
+(6 replay cases plus 51 CI samples, including semantic-sensitive positives and
+near-threshold hard negatives). It reuses `extractTriggers` and
+`buildTriggerCandidates`, asserts every skill referenced by the fixture is in
+the deferred set, prints `PI_SKILLS_DEFER_SEMANTIC_EVAL <json>`, and writes
+`REPORT_PATH`:
+
+```bash
+podman run --rm \
+  -e MODEL_DIR=/opt/pi-skills-defer-model \
+  -e EVAL_SKILLS_DIR=/root/.agents/skills \
+  -e REPORT_PATH=/artifacts/semantic-eval.json \
+  -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
+  pi-skills-defer-behavior:local \
+  bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
+```
+
+The report covers `ok`, `state`/`stateReady`, model metadata, `deferredTargets`
+(checked/missing fixture targets), `loadMs`/`loadMsBudgetMs` (≤3000 ms,
+machine-dependent), `indexMs`, RSS baseline/delta (≤100 MB; baseline before
+load, measured after load + warmup + GC), encode latency percentiles for short
+clauses and the #14 prompt, replay details, CI sample results, `gates`, and
+`warnings`. Recorded result (2026-12-20, container): `ok: true`, state ready,
+331 skills / 323 deferred, `deferredTargets.missing=[]`, loadMs 57.88
+(≤3000), indexMs 34.59, RSS delta 54.44 MB (≤100), short-clause p50 0.0016 /
+p95 0.0039 / p99 0.0105 ms (≤1 / ≤2), #14 p50 0.0174 / p95 0.0377 / p99
+0.0639 ms (≤5), replay 6/6, CI 51/51, all gates true; #10/#12/#20 produce no
+update, #14 recalls `api-design` plus `kotlin-patterns`/`continuous-learning`,
+and #22 matches the lexical result.
 
 ## Anthropic payload experiment
 

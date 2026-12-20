@@ -74,4 +74,10 @@ export interface Config {
 	newSkillDefaultPin: PinValue | null;
 	/** Maximum full descriptions per `<system-availability-update>`; `0` sends name-only entries only. */
 	updateFullSkillCount: number;
+	/** Enable the optional semantic supplement. When false, no model is loaded or queried. */
+	semanticEnabled: boolean;
+	/** Explicit model directory (absolute or relative to the session cwd); `null` uses the optional model package. */
+	modelDir: string | null;
+	/** Minimum semantic top-1 similarity for a semantic supplement. */
+	semanticThreshold: number;
 }

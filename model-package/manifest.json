@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "modelId": "minishlab/blink-multilingual-64M-int8",
+  "revision": "6221f95907a4522e78e9e7663ec65bf86edcffa7",
+  "rows": 250000,
+  "dim": 256,
+  "maxLength": 8192,
+  "tokenizer": "wordpiece-compact-v1",
+  "files": {
+    "model.safetensors": {
+      "bytes": 64000088,
+      "sha256": "728507cfe6788644c6186c18d883c3804468cd14fa317d938a596c12b34df88d"
+    },
+    "vocab.bin": {
+      "bytes": 5464588,
+      "sha256": "093ed8f4daf34600d5d809297cb976a6407f0a8a31c2783fe67aae9f38a218a7"
+    }
+  }
+}

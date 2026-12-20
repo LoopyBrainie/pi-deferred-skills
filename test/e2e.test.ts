@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Extension, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { AVAILABILITY_UPDATE_TYPE } from "../src/update.ts";
+import { createSemanticModelFixture } from "./fixtures/semantic-model.ts";
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -43,6 +44,10 @@ interface HarnessOptions {
 	newSkillDefaultPin?: "auto" | "default" | "deferred" | null;
 	updateFullSkillCount?: number;
 	model?: unknown;
+	semanticEnabled?: boolean;
+	modelDir?: string | null;
+	semanticThreshold?: number;
+	emitSessionStart?: boolean;
 }
 
 const noopActions = {
@@ -94,7 +99,11 @@ function defaultStore(): unknown {
 
 async function loadRunner(
 	agentDir: string,
-	options: { sessionManager?: SessionManager; model?: unknown } = {},
+	options: {
+		sessionManager?: SessionManager;
+		model?: unknown;
+		emitSessionStart?: boolean;
+	} = {},
 ): Promise<ExtensionRunner> {
 	const loaded = await discoverAndLoadExtensions([projectRoot], projectRoot, agentDir);
 	expect(loaded.errors).toEqual([]);
@@ -113,7 +122,9 @@ async function loadRunner(
 		contextActionsFor(options.model) as never,
 	);
 
-	await runner.emit({ type: "session_start", reason: "startup" } as never);
+	if (options.emitSessionStart !== false) {
+		await runner.emit({ type: "session_start", reason: "startup" } as never);
+	}
 	return runner;
 }
 
@@ -142,6 +153,13 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 			...(options.updateFullSkillCount === undefined
 				? {}
 				: { updateFullSkillCount: options.updateFullSkillCount }),
+			...(options.semanticEnabled === undefined
+				? {}
+				: { semanticEnabled: options.semanticEnabled }),
+			...(options.modelDir === undefined ? {} : { modelDir: options.modelDir }),
+			...(options.semanticThreshold === undefined
+				? {}
+				: { semanticThreshold: options.semanticThreshold }),
 		}),
 	);
 	writeFileSync(
@@ -150,7 +168,11 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 	);
 
 	const sessionManager = SessionManager.inMemory(projectRoot);
-	const runner = await loadRunner(agentDir, { sessionManager, model: options.model });
+	const runner = await loadRunner(agentDir, {
+		sessionManager,
+		model: options.model,
+		emitSessionStart: options.emitSessionStart,
+	});
 	const skills =
 		options.skills ?? [
 			makeSkill("alpha", "Extract text and tables from PDF files."),
@@ -1371,6 +1393,330 @@ describe("e2e: availability update fail-soft", () => {
 			expect(errorSpy.mock.calls[1]?.[0]).toContain("boom-2");
 		} finally {
 			projectionSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+});
+
+describe("e2e: semantic trigger pipeline", () => {
+	const semanticSkills = () => [
+		makeSkill("lexical-tool", "Covers database migration workflows."),
+		makeSkill("atlas", "Atmospheric meteorology analysis."),
+	];
+
+	function semanticStore(skills: ReturnType<typeof makeSkill>[]) {
+		return { version: 1, usage: {}, pins: autoPinsFor(skills) };
+	}
+
+	it("pushes a semantic-only skill and uses the free full slot", async () => {
+		const fixture = createSemanticModelFixture();
+		const skills = [makeSkill("atlas", "Atmospheric meteorology analysis.")];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+		});
+		const result = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+		expect(result.messages).toHaveLength(1);
+		const message = result.messages[0]!;
+		expect(message.customType).toBe(AVAILABILITY_UPDATE_TYPE);
+		expect(message.display).toBe(false);
+		expect(message.details).toEqual({ full: ["atlas"], nameOnly: [] });
+		expect(message.content).toContain("<name>atlas</name>");
+		expect(message.content).toContain("<description>Atmospheric meteorology analysis.</description>");
+	});
+
+	it("sends semantic entries to name-only when lexical skills fill the full slots", async () => {
+		const fixture = createSemanticModelFixture();
+		const skills = semanticSkills();
+		const oneSlot = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			updateFullSkillCount: 1,
+		});
+		const limited = await runBeforeAgentStartWith(oneSlot, {
+			prompt: "database migration zephyr forecast",
+		});
+		expect(limited.messages).toHaveLength(1);
+		expect(limited.messages[0]!.details).toEqual({
+			full: ["lexical-tool"],
+			nameOnly: ["atlas"],
+		});
+
+		const twoSlots = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			updateFullSkillCount: 2,
+		});
+		const spare = await runBeforeAgentStartWith(twoSlots, {
+			prompt: "database migration zephyr forecast",
+		});
+		expect(spare.messages[0]!.details).toEqual({
+			full: ["lexical-tool", "atlas"],
+			nameOnly: [],
+		});
+	});
+
+	it("merges multi-clause results by tier and honors semanticThreshold", async () => {
+		const fixture = createSemanticModelFixture({
+			dim: 2,
+			tokens: ["[UNK]", "zephyr", "forecast", "atlas", "atmospheric", "lexical-tool"],
+			vectors: {
+				zephyr: [1, 0],
+				forecast: [1, 0],
+				atmospheric: [0.8, 0.6],
+			},
+		});
+		const skills = [
+			makeSkill("lexical-tool", "Covers database migration workflows."),
+			makeSkill("atlas", "Atmospheric"),
+		];
+		const strict = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			semanticThreshold: 0.9,
+		});
+		const rejected = await runBeforeAgentStartWith(strict, {
+			prompt: "lexical-tool、zephyr forecast",
+		});
+		expect(rejected.messages[0]?.details).toEqual({ full: ["lexical-tool"], nameOnly: [] });
+
+		const relaxed = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			semanticThreshold: 0.7,
+		});
+		const accepted = await runBeforeAgentStartWith(relaxed, {
+			prompt: "lexical-tool、zephyr forecast",
+		});
+		expect(accepted.messages[0]?.details).toEqual({
+			full: ["lexical-tool", "atlas"],
+			nameOnly: [],
+		});
+	});
+
+	it("dedupes semantic pushes and upgrades name-only entries to full", async () => {
+		const fixture = createSemanticModelFixture();
+		const skills = semanticSkills();
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			updateFullSkillCount: 1,
+		});
+		const first = await runBeforeAgentStartWith(value, {
+			prompt: "database migration zephyr forecast",
+		});
+		expect(first.messages[0]!.details).toEqual({
+			full: ["lexical-tool"],
+			nameOnly: ["atlas"],
+		});
+		persistBeforeAgentStartMessages(value, first);
+
+		const second = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+		expect(second.messages).toHaveLength(1);
+		expect(second.messages[0]!.details).toEqual({ full: ["atlas"], nameOnly: [] });
+		expect(second.messages[0]!.content).toContain(
+			"<description>Atmospheric meteorology analysis.</description>",
+		);
+		persistBeforeAgentStartMessages(value, second);
+
+		const third = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+		expect(third.messages).toHaveLength(0);
+	});
+
+	it("keeps lexical behavior silently when no model is configured", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+			expect(result.messages).toHaveLength(1);
+			expect(result.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+			expect(errorSpy).not.toHaveBeenCalled();
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("degrades with a single warning for an invalid modelDir or hash mismatch", async () => {
+		for (const mode of ["missing", "hash"] as const) {
+			const fixture = mode === "hash" ? createSemanticModelFixture() : undefined;
+			if (fixture) {
+				const vocabPath = join(fixture.dir, "vocab.bin");
+				const bytes = readFileSync(vocabPath);
+				bytes[0] = (bytes[0] ?? 0) ^ 0xff;
+				writeFileSync(vocabPath, bytes);
+			}
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+			const value = await harness({
+				defaultSkillCount: 1,
+				modelDir: fixture?.dir ?? "/definitely/missing/model",
+			});
+			try {
+				const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+				expect(first.messages).toHaveLength(1);
+				expect(first.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+				expect(first.systemPromptOptions.sections.pi_skills_deferred).toBeDefined();
+				const warnings = errorSpy.mock.calls.filter((call) =>
+					String(call[0]).includes("semantic model unavailable"),
+				);
+				expect(warnings).toHaveLength(1);
+				expect(String(warnings[0]?.[0])).toContain(
+					mode === "hash" ? "hash-mismatch" : "model-dir-invalid",
+				);
+
+				await runBeforeAgentStartWith(value, { prompt: "database migration" });
+				const after = errorSpy.mock.calls.filter((call) =>
+					String(call[0]).includes("semantic model unavailable"),
+				);
+				expect(after).toHaveLength(1);
+			} finally {
+				errorSpy.mockRestore();
+			}
+		}
+	});
+
+	it("rebuilds prototypes after an epoch change while keeping the loaded model", async () => {
+		const fixture = createSemanticModelFixture({
+			dim: 2,
+			tokens: ["[UNK]", "zephyr", "forecast", "atlas", "atmospheric", "database", "migration"],
+			vectors: {
+				zephyr: [1, 0],
+				forecast: [1, 0],
+				atmospheric: [1, 0],
+				database: [0, 1],
+				migration: [0, 1],
+			},
+		});
+		const initial = [makeSkill("atlas", "database migration")];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills: initial,
+			store: semanticStore(initial),
+			modelDir: fixture.dir,
+		});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const before = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+			expect(before.messages).toHaveLength(0);
+
+			const updated = [makeSkill("atlas", "Atmospheric")];
+			await value.runner.emit({ type: "session_compact" } as never);
+			const after = await runBeforeAgentStartWith(value, {
+				prompt: "zephyr forecast",
+				skills: updated,
+			});
+			expect(after.messages).toHaveLength(1);
+			expect(after.messages[0]!.details).toEqual({ full: ["atlas"], nameOnly: [] });
+			expect(after.messages[0]!.content).toContain("<description>Atmospheric</description>");
+			expect(errorSpy).not.toHaveBeenCalled();
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("maps semantic updates through context_with_system and keeps enabled=false silent", async () => {
+		const fixture = createSemanticModelFixture();
+		const model = {
+			api: "openai-completions",
+			compat: { supportsMidConvoSystemMessages: true },
+		};
+		const skills = [makeSkill("atlas", "Atmospheric meteorology analysis.")];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			model,
+		});
+		const result = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+		expect(result.messages).toHaveLength(1);
+		const [id] = persistBeforeAgentStartMessages(value, result);
+		expect(id).toBeDefined();
+		const mapped = await value.runner.emitContext([
+			{ role: "system", content: "BASE", timestamp: 1 },
+			{ role: "user", content: "zephyr forecast", timestamp: 2 },
+			{
+				role: "custom",
+				customType: AVAILABILITY_UPDATE_TYPE,
+				content: result.messages[0]!.content,
+				display: false,
+				timestamp: 3,
+			},
+		] as never);
+		expect(mapped?.[2]).toMatchObject({ role: "system" });
+
+		const disabled = await harness({
+			defaultSkillCount: 0,
+			enabled: false,
+			skills,
+			store: semanticStore(skills),
+			modelDir: "/definitely/missing/model",
+		});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const silent = await runBeforeAgentStartWith(disabled, { prompt: "zephyr forecast" });
+			expect(silent.messages).toHaveLength(0);
+			expect(errorSpy).not.toHaveBeenCalled();
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("skips semantic loading and supplements when semanticEnabled is false", async () => {
+		const skills = semanticSkills();
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			semanticEnabled: false,
+			modelDir: "/definitely/missing/model",
+		});
+		try {
+			const semantic = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+			expect(semantic.messages).toHaveLength(0);
+			const lexical = await runBeforeAgentStartWith(value, {
+				prompt: "database migration",
+			});
+			expect(lexical.messages).toHaveLength(1);
+			expect(lexical.messages[0]!.details).toEqual({
+				full: ["lexical-tool"],
+				nameOnly: [],
+			});
+			expect(errorSpy).not.toHaveBeenCalled();
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("starts the semantic runtime lazily when session_start was skipped", async () => {
+		const fixture = createSemanticModelFixture();
+		const skills = [makeSkill("atlas", "Atmospheric meteorology analysis.")];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: semanticStore(skills),
+			modelDir: fixture.dir,
+			emitSessionStart: false,
+		});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const result = await runBeforeAgentStartWith(value, { prompt: "zephyr forecast" });
+			expect(result.messages).toHaveLength(1);
+			expect(result.messages[0]!.details).toEqual({ full: ["atlas"], nameOnly: [] });
+			expect(errorSpy).not.toHaveBeenCalled();
+		} finally {
 			errorSpy.mockRestore();
 		}
 	});

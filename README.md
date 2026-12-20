@@ -28,6 +28,33 @@ Then restart pi, or run `/reload`.
 
 Requires pi `>=1.9.0 <2.0.0`.
 
+The automatic update pipeline works with lexical matching alone. A normal
+install also fetches the companion `pi-skills-defer-model` package through
+`optionalDependencies` (pinned to exact version `0.1.0`) when the registry
+installs optional dependencies. The package ships
+`minishlab/blink-multilingual-64M-int8` converted to a quantized int8 embedding
+table and a compact WordPiece vocabulary (about 70 MB on disk, MIT). The
+semantic channel is enabled by default (`semanticEnabled: true`): it loads the
+model in the background on `session_start` when both `enabled` and
+`semanticEnabled` are true, adds roughly 54 MB of resident memory in the
+container measurement (54.44 MB recorded), and can take from tens of
+milliseconds to about a second to load depending on disk/page cache. To avoid that cost, set
+`semanticEnabled: false` in `config.json` (lexical matching stays active), or
+omit optional dependencies during install. You can also install the companion
+package explicitly:
+
+```bash
+pi install npm:pi-skills-defer-model
+```
+
+Without the package (and without `modelDir`) the extension silently uses
+lexical matching only. For an offline or custom location, prepare a directory
+with `manifest.json`, `vocab.bin` and `model.safetensors` using
+`model-package/scripts/prepare-assets.mjs` (see
+[`model-package/README.md`](model-package/README.md)) and set `modelDir`. An
+explicit `modelDir` is authoritative: if it fails validation, the extension
+warns once and falls back to lexical matching instead of trying the package.
+
 ## First run
 
 On first use the plugin needs two things before it can split the catalog: a
@@ -86,12 +113,29 @@ then loads one with the ordinary `read` tool, exactly like any other pi skill.
 
 ### Automatic availability updates
 
-On every user message the extension searches the deferred catalog with the
-same triggers and scoring as `skills_search`. Up to `updateFullSkillCount`
-matching skills are sent with their full description; any remaining matches
-are listed by name and location only, using the same `<skill>` format as
-`<available_skills>`. The message is stored in the conversation as a hidden
-`custom` message (not shown in the TUI):
+On every user message the extension evaluates the deferred catalog in a
+parallel pipeline:
+
+1. The prompt is cleaned (the `skills_search` mention is removed and repeated
+   spaces/tabs collapsed) and split on newlines, `、`, `,`, `，`, `;` and `；`
+   into at most 8 clauses of at most 128 code points each.
+2. Lexical matching runs the same L1 exact triggers/skill names and L2 BM25
+   scoring as `skills_search`: L1 is checked per clause, while L2 keeps its
+   original anti-dilution behavior on the cleaned joined query.
+3. When the optional semantic model is available (`semanticEnabled: true`),
+   each clause is compared against every deferred skill's name and description
+   prototypes. A clause contributes only its top-1 skill when the cosine
+   similarity is at least `semanticThreshold` and, when a runner-up exists,
+   the top-1 leads it by at least `0.05`. Skills already found lexically are
+   excluded (a lexical top-1 does not fall through to top-2), and zero-norm or
+   all-unknown inputs are skipped.
+4. Candidates are ordered by source: L1 first, then L2, then semantic. Lexical
+   hits fill `updateFullSkillCount` first. Only if lexical hits leave a free
+   full slot can at most one semantic hit take it; remaining semantic hits are
+   name-only. Existing full/name-only dedupe and name-only upgrade rules apply.
+
+The message is stored in the conversation as a hidden `custom` message (not
+shown in the TUI):
 
 ```
 <system-availability-update>
@@ -132,6 +176,40 @@ Rules:
   to historical update messages while the catalog is in passthrough.
 - If evaluating the update fails, the turn continues without an update and the
   extension logs one diagnostic per session on stderr.
+
+### Semantic model and degradation
+
+The semantic model is resolved as follows:
+
+1. an explicit `modelDir` from `config.json` (absolute, or relative to the
+   session working directory) is the only candidate; if it fails validation the
+   extension warns once and uses lexical matching only (no package fallback);
+2. otherwise the installed `pi-skills-defer-model` package, when present;
+3. none — lexical matching only.
+
+The manifest, tokenizer vocabulary, weight file size and SHA-256 hashes are
+validated at load time. Hashing large assets is chunked and yields to the event
+loop so the wait timeout remains responsive. `session_start` starts loading in
+the background when both `enabled` and `semanticEnabled` are true; the first
+update that needs the model waits up to 1 second. A timeout keeps the loading
+state, and a late successful completion recovers to `ready` even after the
+three-timeout breaker opened. After three consecutive load timeouts or
+encoding errors semantic matching is disabled for that instance without
+clearing loaded weights or the prototype cache. `enabled: false` disables the
+whole extension; `semanticEnabled: false` disables only the semantic channel
+without loading the model or emitting diagnostics.
+
+Semantic diagnostics are written once per extension instance on stderr:
+
+- an explicit `modelDir` that fails, or a package that is present but invalid,
+  warns once with `semantic model unavailable (<reason>); falling back to lexical search`
+  and continues lexically; a package-source failure never substitutes for an
+  explicit `modelDir`;
+- a missing package with no `modelDir` is silent;
+- `semanticEnabled: false` emits no semantic diagnostics.
+
+`semanticThreshold` (default `0.6`, clamped to `[0, 1]`) controls the minimum
+cosine similarity for semantic candidates.
 
 ## Which skills stay in the default tier
 
@@ -206,7 +284,10 @@ below are the defaults.
   "maxSearchResultsHardLimit": 8,
   "queryMaxChars": 2000,
   "newSkillDefaultPin": null,
-  "updateFullSkillCount": 3
+  "updateFullSkillCount": 3,
+  "semanticEnabled": true,
+  "modelDir": null,
+  "semanticThreshold": 0.6
 }
 ```
 
@@ -223,6 +304,9 @@ below are the defaults.
 | `queryMaxChars` | Characters taken from a search query. |
 | `newSkillDefaultPin` | Default pin for newly discovered skills: `auto`, `default`, `deferred`, or `null` when not configured yet. |
 | `updateFullSkillCount` | Maximum full descriptions in one automatic update; default `3`. `0` sends no full descriptions and lists all matching unsent skills by name only. Finite negative values are clamped to `0`; non-numeric or non-finite values fall back to `3`. |
+| `semanticEnabled` | Enable the optional semantic supplement (default `true`). When `false`, the model is never loaded or queried and no semantic diagnostics are emitted; the lexical pipeline remains active. |
+| `modelDir` | Directory containing `manifest.json`, `vocab.bin` and `model.safetensors` for the optional semantic model. Relative paths resolve against the session working directory. When set, it is authoritative: validation failure warns once and degrades to lexical only (no package fallback). `null` (default) uses the installed `pi-skills-defer-model` package when present. |
+| `semanticThreshold` | Minimum semantic cosine similarity for a clause's top-1 candidate; default `0.6`, clamped to `[0, 1]`. A top-1 must also lead top-2 by `0.05` when top-2 exists. |
 
 Writing `newSkillDefaultPin` preserves other fields and unknown keys in
 `config.json`; a corrupt or foreign-versioned file is never overwritten. The

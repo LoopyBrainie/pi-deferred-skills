@@ -16,6 +16,14 @@ export interface SearchHit {
 	score: number;
 }
 
+/** Which path produced a search hit. */
+export type SearchSource = "l1" | "l2";
+
+/** A search hit that remembers whether L1 or L2 admitted it. */
+export interface DetailedSearchHit extends SearchHit {
+	source: SearchSource;
+}
+
 export interface SearchIndex {
 	entries: Map<string, SkillSearchEntry>;
 	/** Tokenised document per skill name. */
@@ -195,6 +203,98 @@ export function containsPhrase(haystack: string, phrase: string): boolean {
 	}
 }
 
+interface ScoredEntry {
+	name: string;
+	entry: SkillSearchEntry;
+	l1Score: number;
+	l2Score: number;
+}
+
+interface QueryContext {
+	normalizedQuery: string;
+	queryTokens: string[];
+	totalIdf: number;
+}
+
+function buildQueryContext(index: SearchIndex, query: string): QueryContext | undefined {
+	const trimmedQuery = query.trim();
+	if (!trimmedQuery || index.documents.size === 0) return undefined;
+	const queryTokens = [...new Set(tokenize(trimmedQuery))].filter(
+		(token) => (index.documentFrequency.get(token) ?? 0) > 0,
+	);
+	const totalIdf = queryTokens.reduce((sum, token) => sum + inverseDocumentFrequency(index, token), 0);
+	return { normalizedQuery: normalizePhrase(trimmedQuery), queryTokens, totalIdf };
+}
+
+function scoreEntry(index: SearchIndex, context: QueryContext, name: string, tokens: string[]): ScoredEntry | undefined {
+	const entry = index.entries.get(name);
+	if (!entry) return undefined;
+
+	// L1 is evaluated before token gating: a short or stopword-only query still
+	// matches an exact trigger or the skill's own name.
+	let l1Score = 0;
+	if (context.normalizedQuery) {
+		const normalizedName = normalizePhrase(name);
+		if (normalizedName && containsPhrase(context.normalizedQuery, normalizedName)) {
+			l1Score = 0.9;
+		}
+		for (const [phrase, owners] of index.triggerPhrases) {
+			if (owners.includes(name) && containsPhrase(context.normalizedQuery, phrase)) {
+				l1Score = 1;
+				break;
+			}
+		}
+	}
+
+	let l2Score = 0;
+	if (context.queryTokens.length > 0 && context.totalIdf > 0) {
+		const frequencies = new Map<string, number>();
+		for (const token of tokens) {
+			frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
+		}
+
+		let matchedIdf = 0;
+		let saturationSum = 0;
+		let matchedCount = 0;
+		const lengthNorm =
+			index.averageLength > 0
+				? 1 - TERM_LENGTH_B + (TERM_LENGTH_B * tokens.length) / index.averageLength
+				: 1;
+		for (const token of context.queryTokens) {
+			const frequency = frequencies.get(token);
+			if (!frequency) continue;
+			const idf = inverseDocumentFrequency(index, token);
+			matchedIdf += idf;
+			saturationSum += frequency / (frequency + TERM_SATURATION_K * lengthNorm);
+			matchedCount += 1;
+		}
+		if (matchedCount > 0) {
+			const coverage = matchedIdf / context.totalIdf;
+			const saturation = saturationSum / matchedCount;
+			l2Score = coverage * (0.5 + 0.5 * saturation);
+		}
+	}
+
+	return { name, entry, l1Score, l2Score };
+}
+
+function scoreIndex(index: SearchIndex, query: string): ScoredEntry[] {
+	const context = buildQueryContext(index, query);
+	if (!context) return [];
+	const scored: ScoredEntry[] = [];
+	for (const [name, tokens] of index.documents) {
+		const result = scoreEntry(index, context, name, tokens);
+		if (result) scored.push(result);
+	}
+	return scored;
+}
+
+function compareNames(a: string, b: string): number {
+	if (a < b) return -1;
+	if (a > b) return 1;
+	return 0;
+}
+
 /**
  * Search the deferred skills for the ones that best match a query.
  *
@@ -209,77 +309,67 @@ export function searchSkills(
 	limit: number,
 	threshold: number,
 ): SearchHit[] {
-	const trimmedQuery = query.trim();
-	if (!trimmedQuery || index.documents.size === 0) return [];
-
-	const normalizedQuery = normalizePhrase(trimmedQuery);
-	const queryTokens = [...new Set(tokenize(trimmedQuery))].filter(
-		(token) => (index.documentFrequency.get(token) ?? 0) > 0,
-	);
-	const totalIdf = queryTokens.reduce((sum, token) => sum + inverseDocumentFrequency(index, token), 0);
 	const hits: SearchHit[] = [];
-
-	for (const [name, tokens] of index.documents) {
-		const entry = index.entries.get(name);
-		if (!entry) continue;
-
-		// L1 is evaluated before token gating: a short or stopword-only query
-		// still matches an exact trigger or the skill's own name.
-		let l1Score = 0;
-		if (normalizedQuery) {
-			const normalizedName = normalizePhrase(name);
-			if (normalizedName && containsPhrase(normalizedQuery, normalizedName)) {
-				l1Score = 0.9;
-			}
-			for (const [phrase, owners] of index.triggerPhrases) {
-				if (owners.includes(name) && containsPhrase(normalizedQuery, phrase)) {
-					l1Score = 1;
-					break;
-				}
-			}
-		}
-
-		let l2Score = 0;
-		if (queryTokens.length > 0 && totalIdf > 0) {
-			const frequencies = new Map<string, number>();
-			for (const token of tokens) {
-				frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
-			}
-
-			let matchedIdf = 0;
-			let saturationSum = 0;
-			let matchedCount = 0;
-			const lengthNorm =
-				index.averageLength > 0
-					? 1 - TERM_LENGTH_B + (TERM_LENGTH_B * tokens.length) / index.averageLength
-					: 1;
-			for (const token of queryTokens) {
-				const frequency = frequencies.get(token);
-				if (!frequency) continue;
-				const idf = inverseDocumentFrequency(index, token);
-				matchedIdf += idf;
-				saturationSum += frequency / (frequency + TERM_SATURATION_K * lengthNorm);
-				matchedCount += 1;
-			}
-			if (matchedCount > 0) {
-				const coverage = matchedIdf / totalIdf;
-				const saturation = saturationSum / matchedCount;
-				l2Score = coverage * (0.5 + 0.5 * saturation);
-			}
-		}
-
+	for (const scored of scoreIndex(index, query)) {
 		// Exact trigger/name hits bypass the relevance threshold; the threshold
 		// only filters L2-only matches.
-		if (l1Score === 0 && l2Score < threshold) continue;
-		const score = Math.max(l2Score, l1Score);
-		hits.push({ name, description: entry.description, location: entry.location, score });
+		if (scored.l1Score === 0 && scored.l2Score < threshold) continue;
+		const score = Math.max(scored.l2Score, scored.l1Score);
+		hits.push({
+			name: scored.name,
+			description: scored.entry.description,
+			location: scored.entry.location,
+			score,
+		});
 	}
 
 	hits.sort((a, b) => {
 		if (b.score !== a.score) return b.score - a.score;
-		if (a.name < b.name) return -1;
-		if (a.name > b.name) return 1;
-		return 0;
+		return compareNames(a.name, b.name);
+	});
+	return hits.slice(0, Math.max(0, limit));
+}
+
+/**
+ * Like `searchSkills`, but each hit records whether L1 or L2 admitted it.
+ *
+ * L1 hits keep their explicit score (trigger 1.0, name 0.9) and bypass the
+ * threshold; L2-only hits must reach `threshold`. Hits are ordered by source
+ * tier first, then score and name.
+ */
+export function searchSkillsDetailed(
+	index: SearchIndex,
+	query: string,
+	limit: number,
+	threshold: number,
+): DetailedSearchHit[] {
+	const sourceRank = (source: SearchSource): number => (source === "l1" ? 0 : 1);
+	const hits: DetailedSearchHit[] = [];
+	for (const scored of scoreIndex(index, query)) {
+		if (scored.l1Score > 0) {
+			hits.push({
+				name: scored.name,
+				description: scored.entry.description,
+				location: scored.entry.location,
+				score: scored.l1Score,
+				source: "l1",
+			});
+		} else if (scored.l2Score >= threshold) {
+			hits.push({
+				name: scored.name,
+				description: scored.entry.description,
+				location: scored.entry.location,
+				score: scored.l2Score,
+				source: "l2",
+			});
+		}
+	}
+
+	hits.sort((a, b) => {
+		const rankDiff = sourceRank(a.source) - sourceRank(b.source);
+		if (rankDiff !== 0) return rankDiff;
+		if (b.score !== a.score) return b.score - a.score;
+		return compareNames(a.name, b.name);
 	});
 	return hits.slice(0, Math.max(0, limit));
 }

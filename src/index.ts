@@ -7,8 +7,10 @@ import { type Classification, classify, isCatalogReady, skillSetFingerprint, toS
 import { completeSkillsCommand, handleSkillsCommand } from "./command.ts";
 import { DEFAULT_CONFIG, resolveConfig, writeNewSkillDefaultPin } from "./config.ts";
 import { planSetup } from "./guide.ts";
+import { buildTriggerCandidates, cleanAndSplitPrompt } from "./pipeline.ts";
 import { buildNotice, renderAvailabilityUpdate, resolveFileReadTool } from "./render.ts";
 import { type SearchIndex, type SkillSearchEntry, buildSearchIndex, searchSkills } from "./search.ts";
+import { createSemanticRuntime } from "./semantic.ts";
 import { emptyStore, markSeen, applyDelta, emptyDelta, mergeDeltas, readStore, recordUse, setPins as setPinsEntry, writeStore } from "./store.ts";
 import { type SkillRow } from "./skills-ui.ts";
 import { withFileLock } from "./lock.ts";
@@ -17,7 +19,7 @@ import { extractTriggers } from "./triggers.ts";
 import {
 	AVAILABILITY_UPDATE_TYPE,
 	collectSentSkills,
-	selectAvailabilityUpdate,
+	selectTieredAvailabilityUpdate,
 	supportsSystemUpgrade,
 	upgradeAvailabilityMessages,
 } from "./update.ts";
@@ -46,6 +48,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	}
 
 	let store: StoreData = emptyStore();
+	let storeLoaded = false;
 	let classification: Classification | undefined;
 	let skills: SkillInfo[] = [];
 	let fingerprint = "";
@@ -57,6 +60,10 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	let effectivePolicy: PinValue | null = config.newSkillDefaultPin;
 	let sessionPassthrough = false;
 	let incompleteNotified = false;
+	const semanticRuntime = createSemanticRuntime({
+		modelDir: config.modelDir,
+		warnOnceByKey,
+	});
 
 	function effectiveConfig(): Config {
 		return { ...config, newSkillDefaultPin: effectivePolicy };
@@ -74,6 +81,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		classification = undefined;
 		skills = [];
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 	}
 
 	function notifyUnready(ctx: {
@@ -195,6 +203,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		fingerprint = currentFingerprint;
 		epochDirty = false;
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 		return classification;
 	}
 
@@ -251,6 +260,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		epochDirty = true;
 		classification = undefined;
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 		try {
 			await flushStore();
 		} catch (error) {
@@ -292,18 +302,25 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		}
 	}
 
-	pi.on("session_start", async () => {
+	pi.on("session_start", async (_event, ctx) => {
 		// Persist anything still pending before the store is re-read, so a
 		// session switch cannot drop the previous session's usage.
 		await flushStoreOrWarn();
 		store = readStore(dataPath);
+		storeLoaded = true;
 		classification = undefined;
 		skills = [];
 		fingerprint = "";
 		epochDirty = true;
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 		incompleteNotified = false;
 		warned.delete("availability-update-failed");
+		if (config.enabled && config.semanticEnabled) {
+			// Fire and forget: pi awaits session_start, so the model loads in the
+			// background and the first trigger evaluation waits with a timeout.
+			void semanticRuntime.start(ctx?.cwd ?? process.cwd());
+		}
 	});
 
 	pi.on("session_compact", async () => {
@@ -311,10 +328,18 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		// skill used since the session started can be promoted.
 		epochDirty = true;
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!config.enabled) return;
+		if (!storeLoaded) {
+			// Hosts and test harnesses normally emit session_start first. If one
+			// goes straight to a turn, read the store lazily so readiness is not
+			// decided against an empty placeholder.
+			store = readStore(dataPath);
+			storeLoaded = true;
+		}
 		const options = event.systemPromptOptions;
 		const current = toSkillInfos(options.skills ?? []);
 		const visible = current.filter((skill) => !skill.disableModelInvocation);
@@ -339,6 +364,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 			fingerprint = currentFingerprint;
 			epochDirty = false;
 			searchIndex = undefined;
+			semanticRuntime.invalidateIndex();
 		}
 		const tiers = classification;
 
@@ -410,18 +436,33 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 				reader !== undefined
 			) {
 				const query = event.prompt.slice(0, config.queryMaxChars);
-				if (query.trim().length > 0) {
+				const clauses = cleanAndSplitPrompt(query, config.queryMaxChars);
+				if (clauses.length > 0) {
 					const index = ensureSearchIndex();
-					const hits = searchSkills(
+					let semanticRankings: Awaited<ReturnType<typeof semanticRuntime.evaluate>> = [];
+					if (config.semanticEnabled) {
+						const deferredEntries = [...index.entries.values()].map((entry) => ({
+							name: entry.name,
+							description: entry.description,
+						}));
+						semanticRankings = await semanticRuntime.evaluate(
+							clauses,
+							deferredEntries,
+							ctx.cwd ?? process.cwd(),
+						);
+					}
+					const candidates = buildTriggerCandidates({
 						index,
-						query,
-						index.entries.size,
-						config.triggerThreshold,
-					);
+						clauses,
+						triggerThreshold: config.triggerThreshold,
+						semanticThreshold: config.semanticThreshold,
+						semanticRankings,
+						entries: index.entries,
+					});
 					const projection = ctx.sessionManager.buildSessionProjection();
 					const sent = collectSentSkills(projection.entries);
-					const selected = selectAvailabilityUpdate(
-						hits,
+					const selected = selectTieredAvailabilityUpdate(
+						candidates,
 						sent.full,
 						sent.nameOnly,
 						config.updateFullSkillCount,
@@ -475,6 +516,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		await flushStoreOrWarn();
 		searchIndex = undefined;
+		semanticRuntime.invalidateIndex();
 	});
 
 	if (config.enabled && config.newSkillDefaultPin !== null) {

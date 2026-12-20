@@ -20,6 +20,34 @@
   applies to historical updates during passthrough.
 - Push evaluation failures are isolated from catalog updates and reported once
   per session on stderr.
+- Added a parallel trigger pipeline for automatic updates: prompt cleaning and
+  clause splitting (up to 8 clauses, 128 code points each), per-clause L1 exact
+  triggers and skill names, existing L2 BM25 on the cleaned joined query, and
+  an optional per-clause semantic top-1 supplement with a threshold and a 0.05
+  margin over the runner-up whenever one exists. Lexical sources always fill
+  full slots before semantic candidates, and at most one semantic candidate can
+  fill a remaining slot.
+- Added the `pi-skills-defer-model` companion package, installed by default as
+  an exact-pinned `0.1.0` optional dependency, carrying the MIT-licensed
+  `minishlab/blink-multilingual-64M-int8` model as a quantized int8 table plus
+  a compact WordPiece vocabulary. The model loads in the background on
+  `session_start`, validates manifest schema, file sizes and SHA-256 hashes
+  (chunked hashing yields to the event loop), and degrades to lexical matching
+  when missing or invalid.
+- Added `semanticEnabled` (default `true`) to disable semantic loading while
+  keeping the lexical pipeline, and documented the default disk/RSS/load cost
+  and opt-out in the README. An explicit `modelDir` is authoritative: if it
+  fails validation the extension warns once and degrades to lexical only
+  without falling back to the package model. Added `modelDir` (default `null`)
+  and `semanticThreshold` (default `0.6`, clamped to `[0, 1]`) fields.
+- Semantic loading waits at most 1 second per update and disables itself after
+  three consecutive timeouts or encoding errors without clearing loaded weights
+  or the prototype cache; a late successful load still recovers to ready after
+  a timeout breaker opens.
+- Expanded the semantic evaluation fixture to 51 CI samples (including
+  semantic-sensitive positives and near-threshold hard negatives), added a
+  load-time gate, and shared trigger orchestration between production and
+  evaluation.
 
 ## 0.1.0
 

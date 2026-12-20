@@ -15,6 +15,9 @@ export const DEFAULT_CONFIG: Config = {
 	queryMaxChars: 2000,
 	newSkillDefaultPin: null,
 	updateFullSkillCount: 3,
+	semanticEnabled: true,
+	modelDir: null,
+	semanticThreshold: 0.6,
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -84,6 +87,15 @@ export function resolveConfig(raw: unknown): Config {
 		updateFullSkillCount: readNonNegativeInt(
 			record.updateFullSkillCount,
 			DEFAULT_CONFIG.updateFullSkillCount,
+		),
+		semanticEnabled: readBoolean(record.semanticEnabled, DEFAULT_CONFIG.semanticEnabled),
+		modelDir:
+			typeof record.modelDir === "string" && record.modelDir.trim().length > 0
+				? record.modelDir.trim()
+				: null,
+		semanticThreshold: Math.min(
+			1,
+			Math.max(0, readNumber(record.semanticThreshold, DEFAULT_CONFIG.semanticThreshold)),
 		),
 	};
 }

@@ -3,4 +3,5 @@ node_modules
 .codegraph
 coverage
 *.tsbuildinfo
+model-package/dist
 test/behavior/artifacts

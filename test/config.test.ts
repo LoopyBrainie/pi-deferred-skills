@@ -90,6 +90,34 @@ describe("resolveConfig", () => {
 		expect(resolveConfig({ halfLifeDays: 0 }).halfLifeDays).toBe(DEFAULT_CONFIG.halfLifeDays);
 	});
 
+	it("defaults semanticEnabled to true and reads explicit booleans", () => {
+		expect(DEFAULT_CONFIG.semanticEnabled).toBe(true);
+		expect(resolveConfig({}).semanticEnabled).toBe(true);
+		expect(resolveConfig({ semanticEnabled: false }).semanticEnabled).toBe(false);
+		expect(resolveConfig({ semanticEnabled: "false" }).semanticEnabled).toBe(true);
+	});
+
+	it("defaults modelDir to null and keeps a trimmed string", () => {
+		expect(DEFAULT_CONFIG.modelDir).toBeNull();
+		expect(resolveConfig({}).modelDir).toBeNull();
+		expect(resolveConfig({ modelDir: "  /models/blink  " }).modelDir).toBe("/models/blink");
+		expect(resolveConfig({ modelDir: "relative-dir" }).modelDir).toBe("relative-dir");
+		expect(resolveConfig({ modelDir: "" }).modelDir).toBeNull();
+		expect(resolveConfig({ modelDir: "   " }).modelDir).toBeNull();
+		expect(resolveConfig({ modelDir: 42 }).modelDir).toBeNull();
+	});
+
+	it("defaults semanticThreshold to 0.6 and clamps finite values", () => {
+		expect(DEFAULT_CONFIG.semanticThreshold).toBe(0.6);
+		expect(resolveConfig({}).semanticThreshold).toBe(0.6);
+		expect(resolveConfig({ semanticThreshold: 0.75 }).semanticThreshold).toBe(0.75);
+		expect(resolveConfig({ semanticThreshold: -1 }).semanticThreshold).toBe(0);
+		expect(resolveConfig({ semanticThreshold: 5 }).semanticThreshold).toBe(1);
+		expect(resolveConfig({ semanticThreshold: Number.NaN }).semanticThreshold).toBe(0.6);
+		expect(resolveConfig({ semanticThreshold: Number.POSITIVE_INFINITY }).semanticThreshold).toBe(0.6);
+		expect(resolveConfig({ semanticThreshold: "0.7" }).semanticThreshold).toBe(0.6);
+	});
+
 	it("ignores a configuration file written by an unknown version", () => {
 		expect(
 			resolveConfig({
@@ -142,13 +170,27 @@ describe("writeNewSkillDefaultPin", () => {
 	it("preserves version 1 when it is present", () => {
 		const dir = tempDir();
 		const path = join(dir, "config.json");
-		writeFileSync(path, JSON.stringify({ version: 1, enabled: true }));
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 1,
+				enabled: true,
+				semanticEnabled: false,
+				modelDir: "/models/blink",
+				semanticThreshold: 0.72,
+				somethingElse: { nested: true },
+			}),
+		);
 
 		writeNewSkillDefaultPin(path, "default");
 
 		expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
 			version: 1,
 			enabled: true,
+			semanticEnabled: false,
+			modelDir: "/models/blink",
+			semanticThreshold: 0.72,
+			somethingElse: { nested: true },
 			newSkillDefaultPin: "default",
 		});
 	});

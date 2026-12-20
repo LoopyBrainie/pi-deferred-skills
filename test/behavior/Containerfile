@@ -22,11 +22,20 @@ RUN bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0 \
  && chmod +x /usr/local/bin/pi \
  && pi --version
 
+# Fixed-revision model assets, validated against model-package/manifest.json and
+# cached as their own layer. Runtime access stays offline; only this build step
+# talks to Hugging Face.
+COPY model-package/scripts/prepare-assets.mjs /tmp/prepare-assets.mjs
+COPY model-package/manifest.json /tmp/model-manifest.json
+RUN bun /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model \
+ && rm -f /tmp/prepare-assets.mjs /tmp/model-manifest.json
+
 WORKDIR /opt/pi-skills-defer
 
 COPY package.json README.md CHANGELOG.md LICENSE ./
 COPY src ./src
 COPY test/behavior ./test/behavior
+COPY test/fixtures/trigger-eval.json ./test/fixtures/trigger-eval.json
 
 # Configure the package in the image's default agent directory as well, so a
 # bare `podman run -it <image> pi` has the extension enabled, and wire up the

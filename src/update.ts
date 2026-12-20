@@ -1,5 +1,13 @@
 import type { SearchHit } from "./search.ts";
 
+/** Trigger tier a candidate came from. */
+export type CandidateSource = "l1" | "l2" | "semantic";
+
+/** A search hit tagged with the trigger tier that produced it. */
+export interface TieredSearchHit extends SearchHit {
+	source: CandidateSource;
+}
+
 /** `customType` of the automatic availability-update messages. */
 export const AVAILABILITY_UPDATE_TYPE = "pi-skills-defer-availability";
 
@@ -114,25 +122,45 @@ export function collectSentSkills(projectedEntries: readonly ProjectedEntryLike[
 	return { full, nameOnly };
 }
 
+function toSearchHit(hit: TieredSearchHit): SearchHit {
+	return {
+		name: hit.name,
+		description: hit.description,
+		location: hit.location,
+		score: hit.score,
+	};
+}
+
 /**
- * Assign the full-description slots and the remaining name-only entries.
+ * Assign full-description slots by trigger tier.
  *
- * Already-sent full descriptions never occupy a slot, so later skills can
- * move up. A skill that was listed name-only earlier may be promoted to a
- * full entry; once promoted it is not listed name-only again in the same
- * selection.
+ * Lexical candidates (L1/L2) fill the full slots first. A semantic candidate
+ * may take a full slot only when the lexical hits leave one free, and at most
+ * one semantic candidate does so. The remaining candidates become name-only,
+ * subject to the existing dedupe and upgrade rules.
  */
-export function selectAvailabilityUpdate(
-	hits: readonly SearchHit[],
+export function selectTieredAvailabilityUpdate(
+	candidates: readonly TieredSearchHit[],
 	sentFull: ReadonlySet<string>,
 	sentNameOnly: ReadonlySet<string>,
 	fullLimit: number,
 ): { full: SearchHit[]; nameOnly: SearchHit[] } {
-	const remaining = hits.filter((hit) => !sentFull.has(hit.name));
+	const remaining = candidates.filter((hit) => !sentFull.has(hit.name));
 	const limit = Number.isFinite(fullLimit) ? Math.max(0, Math.trunc(fullLimit)) : 0;
-	const full = remaining.slice(0, limit);
-	const nameOnly = remaining.slice(limit).filter((hit) => !sentNameOnly.has(hit.name));
-	return { full, nameOnly };
+	const lexical = remaining.filter((hit) => hit.source !== "semantic");
+	const semantic = remaining.filter((hit) => hit.source === "semantic");
+
+	const fullLexical = lexical.slice(0, limit);
+	const fullSemantic =
+		limit - fullLexical.length > 0 && semantic.length > 0 ? semantic.slice(0, 1) : [];
+	const full = [...fullLexical, ...fullSemantic];
+	const rest = [...lexical.slice(limit), ...semantic.slice(fullSemantic.length)];
+	const nameOnly = rest.filter((hit) => !sentNameOnly.has(hit.name));
+
+	return {
+		full: full.map(toSearchHit),
+		nameOnly: nameOnly.map(toSearchHit),
+	};
 }
 
 /**

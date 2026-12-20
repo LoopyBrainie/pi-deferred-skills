@@ -16,6 +16,7 @@ const PLUGIN_ENTRY = join(PACKAGE_DIR, "src", "index.ts");
 const REFERENCE_NOW = Date.now();
 const DAY_MS = 86_400_000;
 const RUN_TIMEOUT_MS = 30_000;
+const MODEL_DIR = process.env.MODEL_DIR ?? "/opt/pi-skills-defer-model";
 
 const SKILLS = [
 	{
@@ -61,6 +62,16 @@ const ZETA = {
 	triggers: ["on-call page"],
 	aliases: ["incident page"],
 	body: "Use zeta to notify on-call engineers.",
+};
+
+/**
+ * Has no lexical overlap with the Chinese prompt `天文学`; the real model
+ * scores this description above the default semantic threshold.
+ */
+const SEMANTIC_SKILL = {
+	name: "omega",
+	description: "Guide to astronomy and telescopes.",
+	body: "Use omega for astronomy questions.",
 };
 
 const SEPARATE_CONFIG = {
@@ -2550,6 +2561,78 @@ await scenario("availability: responses protocol tool loop works", async () => {
 	assert.ok(
 		second.some((entry) => entry.kind === "toolCall" && entry.name === "skills_search"),
 	);
+});
+
+await scenario("availability: semantic modelDir supplement and multi-turn dedupe", async () => {
+	const semanticSkills = [...SKILLS, SEMANTIC_SKILL];
+	const semanticData = preseedStore({ omega: { tier: "auto", updatedAtMs: 1 } });
+	const semanticConfig = { ...SEPARATE_CONFIG, modelDir: MODEL_DIR };
+	const cases = [
+		{ label: "completions-compat", provider: "stub", model: "stub-model-compat", role: "system" },
+		{
+			label: "responses-compat",
+			provider: "stub-responses",
+			model: "stub-responses-compat",
+			role: "system",
+		},
+	];
+	for (const testCase of cases) {
+		prepareCase({
+			plugin: true,
+			skills: semanticSkills,
+			config: semanticConfig,
+			data: semanticData,
+		});
+		const session = createRpcSession({
+			label: `upd-semantic-${testCase.label}`,
+			provider: testCase.provider,
+			model: testCase.model,
+			plan: [
+				{ type: "text", text: "T1" },
+				{ type: "text", text: "T2" },
+			],
+		});
+		try {
+			await session.promptAndWait("天文学", "p1");
+			await session.promptAndWait("天文学", "p2");
+			const requests = session.requests();
+			assert.equal(requests.length, 2, `${testCase.label} should make two requests`);
+			const firstUpdates = updateEntries(requests[0]);
+			const secondUpdates = updateEntries(requests[1]);
+			assert.equal(firstUpdates.length, 1, `${testCase.label} first update`);
+			assert.equal(secondUpdates.length, 1, `${testCase.label} deduped second update`);
+			assert.equal(firstUpdates[0].role, testCase.role);
+			assert.equal(secondUpdates[0].role, testCase.role);
+			assert.equal(firstUpdates[0].text, secondUpdates[0].text);
+			const block = extractTagBlock(firstUpdates[0].text, "system-availability-update");
+			assert.ok(block, `${testCase.label} update block`);
+			assert.ok(entryNamed(block, "omega").includes(SEMANTIC_SKILL.description));
+		} finally {
+			await session.close();
+		}
+	}
+});
+
+await scenario("availability: invalid modelDir warns once and lexical still pushes", async () => {
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, modelDir: "/opt/pi-skills-defer-model-missing" },
+		data: preseedStore(),
+	});
+	const run = await runPi({
+		label: "upd-semantic-invalid-dir",
+		prompt: "database migration",
+		mode: "json",
+	});
+	assertSucceeded(run);
+	assertJsonStream(run.stdout);
+	const updates = updateEntries(run.requests[0]);
+	assert.equal(updates.length, 1);
+	assert.ok(updates[0].text.includes(skillByName("gamma").description));
+	assert.ok(extractTagBlock(requestSystem(run.requests[0]), "pi_skills_deferred"));
+	const warningCount = (run.stderr.match(/semantic model unavailable/g) ?? []).length;
+	assert.equal(warningCount, 1, `expected one semantic warning, got stderr:\n${run.stderr}`);
+	assert.equal(run.stdout.includes("semantic model unavailable"), false);
 });
 
 stub.stop();

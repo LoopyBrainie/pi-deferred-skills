@@ -5,10 +5,11 @@ import {
 	AVAILABILITY_SYSTEM_UPGRADE_APIS,
 	AVAILABILITY_UPDATE_TYPE,
 	collectSentSkills,
-	selectAvailabilityUpdate,
+	selectTieredAvailabilityUpdate,
 	supportsSystemUpgrade,
 	upgradeAvailabilityMessages,
 } from "../src/update.ts";
+import type { CandidateSource, TieredSearchHit } from "../src/update.ts";
 
 function hit(name: string, score = 1): SearchHit {
 	return {
@@ -17,6 +18,10 @@ function hit(name: string, score = 1): SearchHit {
 		location: `/skills/${name}/SKILL.md`,
 		score,
 	};
+}
+
+function lexicalHit(name: string, score = 1): TieredSearchHit {
+	return { ...hit(name, score), source: "l2" };
 }
 
 function customEntry(details: unknown, customType = AVAILABILITY_UPDATE_TYPE) {
@@ -129,6 +134,25 @@ describe("collectSentSkills", () => {
 		expect(JSON.stringify(entries)).toBe(snapshot);
 	});
 
+	it("counts an aborted-turn custom update as sent so it is not resent", () => {
+		// pi 1.10.0 persists the injected custom_message even when the turn is
+		// aborted, so projection-based dedupe must keep excluding those skills.
+		const aborted = customEntry({ full: ["alpha"], nameOnly: ["beta"] });
+		const sent = collectSentSkills([aborted]);
+		expect(sent.full).toEqual(new Set(["alpha"]));
+		expect(sent.nameOnly).toEqual(new Set(["beta"]));
+		const next = selectTieredAvailabilityUpdate(
+			[lexicalHit("alpha"), lexicalHit("beta"), lexicalHit("gamma")],
+			sent.full,
+			sent.nameOnly,
+			1,
+		);
+		// The full entry is not resent; the name-only entry is not repeated as
+		// name-only but may still be upgraded into a free full slot.
+		expect(next.full.map((entry) => entry.name)).toEqual(["beta"]);
+		expect(next.nameOnly.map((entry) => entry.name)).toEqual(["gamma"]);
+	});
+
 	it("ignores a malformed projection container", () => {
 		expect(collectSentSkills(null as never)).toEqual({
 			full: new Set(),
@@ -137,22 +161,22 @@ describe("collectSentSkills", () => {
 	});
 });
 
-describe("selectAvailabilityUpdate", () => {
+describe("selectTieredAvailabilityUpdate lexical behavior", () => {
 	it("filters sent full skills before filling the full slots", () => {
-		const hits = [hit("alpha"), hit("beta"), hit("gamma"), hit("delta")];
-		const result = selectAvailabilityUpdate(hits, new Set(["alpha", "gamma"]), new Set(), 2);
+		const hits = [lexicalHit("alpha"), lexicalHit("beta"), lexicalHit("gamma"), lexicalHit("delta")];
+		const result = selectTieredAvailabilityUpdate(hits, new Set(["alpha", "gamma"]), new Set(), 2);
 		expect(result.full.map((entry) => entry.name)).toEqual(["beta", "delta"]);
 		expect(result.nameOnly).toEqual([]);
 	});
 
 	it("does not repeat name-only entries but promotes them to full when slotted", () => {
-		const hits = [hit("alpha"), hit("beta"), hit("gamma")];
-		const result = selectAvailabilityUpdate(hits, new Set(["alpha"]), new Set(["beta"]), 1);
+		const hits = [lexicalHit("alpha"), lexicalHit("beta"), lexicalHit("gamma")];
+		const result = selectTieredAvailabilityUpdate(hits, new Set(["alpha"]), new Set(["beta"]), 1);
 		expect(result.full.map((entry) => entry.name)).toEqual(["beta"]);
 		expect(result.nameOnly.map((entry) => entry.name)).toEqual(["gamma"]);
 
-		const promotion = selectAvailabilityUpdate(
-			[hit("beta"), hit("gamma")],
+		const promotion = selectTieredAvailabilityUpdate(
+			[lexicalHit("beta"), lexicalHit("gamma")],
 			new Set(["alpha"]),
 			new Set(["beta"]),
 			1,
@@ -162,35 +186,121 @@ describe("selectAvailabilityUpdate", () => {
 	});
 
 	it("keeps hit order for both groups", () => {
-		const hits = [hit("a"), hit("b"), hit("c"), hit("d"), hit("e")];
-		const result = selectAvailabilityUpdate(hits, new Set(), new Set(["c"]), 2);
+		const hits = ["a", "b", "c", "d", "e"].map((name) => lexicalHit(name));
+		const result = selectTieredAvailabilityUpdate(hits, new Set(), new Set(["c"]), 2);
 		expect(result.full.map((entry) => entry.name)).toEqual(["a", "b"]);
 		expect(result.nameOnly.map((entry) => entry.name)).toEqual(["d", "e"]);
 	});
 
 	it("treats zero, negative and non-finite limits as no full slots", () => {
-		const hits = [hit("alpha"), hit("beta")];
+		const hits = [lexicalHit("alpha"), lexicalHit("beta")];
 		for (const limit of [0, -1, -99, Number.NaN, Number.NEGATIVE_INFINITY]) {
-			const result = selectAvailabilityUpdate(hits, new Set(), new Set(), limit);
+			const result = selectTieredAvailabilityUpdate(hits, new Set(), new Set(), limit);
 			expect(result.full).toEqual([]);
 			expect(result.nameOnly.map((entry) => entry.name)).toEqual(["alpha", "beta"]);
 		}
 	});
 
 	it("allows a limit larger than the hit count", () => {
-		const result = selectAvailabilityUpdate([hit("alpha")], new Set(), new Set(), 10);
+		const result = selectTieredAvailabilityUpdate([lexicalHit("alpha")], new Set(), new Set(), 10);
 		expect(result.full.map((entry) => entry.name)).toEqual(["alpha"]);
 		expect(result.nameOnly).toEqual([]);
 	});
 
 	it("returns empty groups when everything was sent or already listed", () => {
-		const hits = [hit("alpha"), hit("beta")];
+		const hits = [lexicalHit("alpha"), lexicalHit("beta")];
 		expect(
-			selectAvailabilityUpdate(hits, new Set(["alpha", "beta"]), new Set(["beta"]), 3),
+			selectTieredAvailabilityUpdate(hits, new Set(["alpha", "beta"]), new Set(["beta"]), 3),
 		).toEqual({ full: [], nameOnly: [] });
 		expect(
-			selectAvailabilityUpdate(hits, new Set(["alpha"]), new Set(["beta"]), 0),
+			selectTieredAvailabilityUpdate(hits, new Set(["alpha"]), new Set(["beta"]), 0),
 		).toEqual({ full: [], nameOnly: [] });
+	});
+});
+
+describe("selectTieredAvailabilityUpdate", () => {
+	function tiered(name: string, source: CandidateSource, score = 1): TieredSearchHit {
+		return { ...hit(name, score), source };
+	}
+
+	it("sends every semantic entry to name-only when lexical fills the full slots", () => {
+		const result = selectTieredAvailabilityUpdate(
+			[tiered("lex1", "l1"), tiered("lex2", "l2"), tiered("sem1", "semantic", 0.99)],
+			new Set(),
+			new Set(),
+			2,
+		);
+		expect(result.full.map((entry) => entry.name)).toEqual(["lex1", "lex2"]);
+		expect(result.nameOnly.map((entry) => entry.name)).toEqual(["sem1"]);
+		expect(result.full.every((entry) => !("source" in entry))).toBe(true);
+	});
+
+	it("lets at most one semantic entry fill an unused full slot", () => {
+		const result = selectTieredAvailabilityUpdate(
+			[
+				tiered("lex1", "l1"),
+				tiered("sem1", "semantic", 0.95),
+				tiered("sem2", "semantic", 0.94),
+			],
+			new Set(),
+			new Set(),
+			3,
+		);
+		expect(result.full.map((entry) => entry.name)).toEqual(["lex1", "sem1"]);
+		expect(result.nameOnly.map((entry) => entry.name)).toEqual(["sem2"]);
+	});
+
+	it("allows semantic full only when the limit is positive", () => {
+		const candidates = [tiered("sem1", "semantic", 0.95)];
+		for (const limit of [0, -1, -99, Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]) {
+			const result = selectTieredAvailabilityUpdate(candidates, new Set(), new Set(), limit);
+			expect(result.full).toEqual([]);
+			expect(result.nameOnly.map((entry) => entry.name)).toEqual(["sem1"]);
+		}
+	});
+
+	it("filters sentFull across both tiers", () => {
+		const result = selectTieredAvailabilityUpdate(
+			[tiered("lex", "l1"), tiered("sem", "semantic", 0.9)],
+			new Set(["lex", "sem"]),
+			new Set(),
+			2,
+		);
+		expect(result).toEqual({ full: [], nameOnly: [] });
+	});
+
+	it("filters sentNameOnly but still allows promotion to full", () => {
+		const result = selectTieredAvailabilityUpdate(
+			[tiered("lex1", "l2"), tiered("lex2", "l2")],
+			new Set(),
+			new Set(["lex2", "lex1"]),
+			1,
+		);
+		expect(result.full.map((entry) => entry.name)).toEqual(["lex1"]);
+		expect(result.nameOnly).toEqual([]);
+
+		const promotion = selectTieredAvailabilityUpdate(
+			[tiered("sem", "semantic", 0.9)],
+			new Set(),
+			new Set(["sem"]),
+			1,
+		);
+		expect(promotion.full.map((entry) => entry.name)).toEqual(["sem"]);
+		expect(promotion.nameOnly).toEqual([]);
+	});
+
+	it("preserves lexical and semantic order and does not mutate input", () => {
+		const input = [
+			tiered("lex1", "l1"),
+			tiered("sem1", "semantic", 0.9),
+			tiered("lex2", "l2"),
+			tiered("sem2", "semantic", 0.8),
+		];
+		const snapshot = JSON.stringify(input);
+		const result = selectTieredAvailabilityUpdate(input, new Set(), new Set(), 3);
+		expect(result.full.map((entry) => entry.name)).toEqual(["lex1", "lex2", "sem1"]);
+		expect(result.nameOnly.map((entry) => entry.name)).toEqual(["sem2"]);
+		expect(JSON.stringify(input)).toBe(snapshot);
 	});
 });
 

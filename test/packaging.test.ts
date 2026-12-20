@@ -41,8 +41,10 @@ describe("packaging", () => {
 			"package/src/guide.ts",
 			"package/src/index.ts",
 			"package/src/lock.ts",
+			"package/src/pipeline.ts",
 			"package/src/render.ts",
 			"package/src/search.ts",
+			"package/src/semantic.ts",
 			"package/src/skills-ui.ts",
 			"package/src/store.ts",
 			"package/src/takeover.ts",
@@ -58,6 +60,7 @@ describe("packaging", () => {
 			pi?: { extensions?: string[] };
 			peerDependencies?: Record<string, string>;
 			dependencies?: Record<string, string>;
+			optionalDependencies?: Record<string, string>;
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
 		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
@@ -65,6 +68,7 @@ describe("packaging", () => {
 		expect(pkg.peerDependencies?.typebox).toBeDefined();
 		// host provided packages must never be bundled
 		expect(pkg.dependencies ?? {}).toEqual({});
+		expect(pkg.optionalDependencies).toEqual({ "pi-skills-defer-model": "0.1.0" });
 	});
 
 	it("installs into a clean project and loads from node_modules", async () => {
