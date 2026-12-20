@@ -30,26 +30,27 @@ bun run typecheck                         # tsc --noEmit
 |---|---|
 | `apply.test.ts` | `applyCatalog` 纯决策：no-op、`forceSystemPrompt`、已有 `sections.skills`、takeover 降级、工具模式下的 section 有无 |
 | `catalog.test.ts` | `classify` 的确定性分档与发现顺序、三类 pin（`default`/`auto`/`deferred`）与预算公式、`unpinnedSkills` / `isCatalogReady`、技能集指纹 |
-| `render.test.ts` | `resolveFileReadTool`、XML 转义、deferred section、takeover 精确头部/漂移样本/fail-open、notice 精确文案 |
+| `update.test.ts` | `collectSentSkills`（自有 custom_message、失败的 `skills_search` 结果、空投影与畸形元数据）、`selectAvailabilityUpdate`（完整名额、name-only 去重与升级、0/负数）、`upgradeAvailabilityMessages`、`supportsSystemUpgrade`（白名单与 compat 守卫） |
+| `render.test.ts` | `resolveFileReadTool`、XML 转义、`renderSkillEntry` 完整/name-only golden、`renderDeferredSection` 与 takeover 完整块 golden、`renderAvailabilityUpdate` 文案/转义/不截断/顺序、notice 精确文案 |
 | `search.test.ts` | 分词、短语归一化、BM25/IDF 覆盖率、L1 触发词/技能名（含短查询与阈值绕过）、CJK、limit/阈值 |
 | `triggers.test.ts` | SKILL.md frontmatter 中 `triggers` / `aliases` 的解析 |
 | `tracker.test.ts` | `read` 工具调用到技能 usage 的归属判断（cwd 相对路径、`~`/`@`/Unicode 空格、realpath、`..` 防误归属） |
 | `store.test.ts` | `data.json` 读写、原子写、旧字符串 pin 迁移、无墓碑（`null`/非法值丢弃）、三值往返、批量 pin 共享时间戳、评分/衰减/保护期、delta 合并、`mergeDeltas` |
-| `config.test.ts` | 配置默认值（含 `newSkillDefaultPin: null`）、非法字段回退、版本不符处理、`writeNewSkillDefaultPin` 的字段保留/创建父目录/损坏与版本拒绝/原子写与错误文案、`writeFileAtomic` |
+| `config.test.ts` | 配置默认值（含 `newSkillDefaultPin: null` 与 `updateFullSkillCount: 3`）、非法字段回退/负数截断/非有限值回退、版本不符处理、`writeNewSkillDefaultPin` 的字段保留/创建父目录/损坏与版本拒绝/原子写与错误文案、`writeFileAtomic` |
 | `guide.test.ts` | `planSetup` 的 S1–S4 分支、`renderSetupGuidance` 三种原因文案、`runSetupFlow` 的对话框顺序/取消/配置或 pin 写失败/恢复指引/溢出警告/成功通知与 `latchPassthrough` |
 | `command.test.ts` | `/skills` D6 路由矩阵（disabled / 未就绪 / 就绪且 passthrough / 就绪活跃）、`pin/auto/defer`、`show`、`setting`、`list`、无参数引导与非 UI 指引、错误文案、输出通道与补全 |
 | `skills-ui.test.ts` | `filterSkills` / `searchSkills`（AND 叠加、`fuzzyFilter` 排序）、`SkillsListComponent` 输入分派/循环/搜索/普通文本回退/12 行窗口/截断/缓存失效、`runTuiSkillsList` 回环与 `runRpcSkillsMenu` 的 filter/search/clear/操作/失败 |
 | `lock.test.ts` | 排他锁、原子发布与临时文件清理、锁归属、活持有者/死进程残留、损坏/空/pid 0 锁恢复与 1 秒宽限、超时 |
 | `concurrency.test.ts` | spawn 4 个真实 bun 子进程，经屏障同时刷盘，验证 cross-process usage 相加 |
-| `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`，与 pi 自身的 section 构建器逐字节对照 |
-| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默 |
-| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`）、manifest/peerDependencies（含 `@earendil-works/pi-tui: "*"`）、干净消费者项目安装并从 `node_modules` 加载 |
+| `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`、`convertToLlm` 与 `pi-ai` 的 `renderSystemMessageUpdate`；对照 section 构建器、`custom → user`/system 转换、请求期 system 角色映射（`context` handler 修改保留、首条 system 不动、同索引映射）、`renderSystemMessageUpdate` 裸 content 不包装、`renderSkillEntry` 与 `formatSkillsForPrompt` |
+| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默；自动推送触发/去重/name-only 升级/`context_edit`/压缩/reload/resume/fork、`context_with_system` 映射与 passthrough 例外、推送 fail-soft 与每会话诊断、331 技能 + 300 会话条目 measurement |
+| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`、`update.ts`）、manifest/peerDependencies（含 `@earendil-works/pi-tui: "*"`）、干净消费者项目安装并从 `node_modules` 加载 |
 
 ### 契约测试与自证式测试
 
 - `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
 - `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
-- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第九轮。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第十轮。
 
 ## 3. 干净容器行为测试
 
@@ -85,7 +86,7 @@ podman run --rm \
 - `report.json`：场景/probe 结果、pi 版本、捕获文件索引；
 - `captures/`：每次 CLI 调用的原始 provider 请求体。
 
-当前核心场景 29 项，覆盖：
+当前核心场景 38 项，覆盖：
 
 - settings 包加载与 `skills_search` 工具注册；
 - `enabled:false` 与 baseline 原始请求体逐字节一致；
@@ -101,7 +102,10 @@ podman run --rm \
 - RPC `setting` 写配置但当前实例保持 passthrough、RPC 与 print 的 `pin` 补齐目录后的 reload 提示、RPC 菜单（filter/search/clear/pin/失败）；
 - RPC `compact` 后的 epoch 重算与同会话内不自动晋升；
 - pin/auto、session switch（`new_session` 触发 session_start epoch 并刷盘）、技能集结构变化（含新增无 pin 技能触发 passthrough 与警告）；
-- 两次独立 CLI 调用的原始请求体逐字节一致。
+- 两次独立 CLI 调用的原始请求体逐字节一致；
+- 自动 `<system-availability-update>` 推送：双协议（completions/responses）与 compat 模型角色（system/developer/user）、`fullLimit` 0/溢出、`/skill:` 跳过与陈旧块、无匹配/passthrough/`forceSystemPrompt`/无 reader、同会话多轮去重与角色/字节稳定、`skills_search` 结果去重、name-only 去重与升级、压缩后重推、Responses 工具循环；`report.json` 记录每请求 `requestBytes` 与 `maxRequestBytes`。
+
+custom 消息负例、`/reload`/resume/fork 与 `context_edit` 去重由 `test/e2e.test.ts` 覆盖，不进入行为测试；`test/behavior/run-anthropic-payload.mjs` 是独立的 Anthropic 出站 payload 实验（本地 stub 不依赖凭据/外网，live 为 `ANTHROPIC_SECRET_PATH` 条件 opt-in）；`run-real.mjs` 包含 Goal 8 observation probe 并把结果写入报告 `observations`。
 
 ### 隔离与断言原则
 
@@ -109,7 +113,7 @@ podman run --rm \
 - fixture 技能放在 `<agentDir>/skills`，不依赖项目信任，也不会泄漏 `~/.agents/skills`；
 - 每次 CLI 调用使用独立的 `/r/<runId>/v1` URL 和独立捕获文件；
 - 断言以捕获的原始请求体为真值：字节稳定场景直接比较原始请求体字节，其余场景从原始请求体解析 `system` / `tools` / 消息内容后与未修改 pi 逐内容对照，不能拿本插件 helper 的返回值自比；
-- `stub-provider.mjs` 是本地 OpenAI-compatible SSE 服务，响应普通文本与 `skills_search` / `read` 工具调用。
+- `stub-provider.mjs` 是本地 SSE 服务，同时响应 `/v1/chat/completions` 与 `/v1/responses`，支持普通文本与 `skills_search` / `read` 工具调用。
 
 ### probes 与已知偏差
 
@@ -118,7 +122,7 @@ podman run --rm \
 - `strict: true` 的 probe 若发现偏差会让 runner 以非零退出码结束；
 - 非 strict probe 记录观察到的设计歧义/风险，不决定退出码。
 
-当前结果：29/29 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
+当前结果：38/38 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
 
 ## 4. TUI 手工验收清单
 

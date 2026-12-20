@@ -11,6 +11,7 @@ import {
 	discoverAndLoadExtensions,
 } from "@earendil-works/pi-coding-agent";
 import type { Extension, ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { AVAILABILITY_UPDATE_TYPE } from "../src/update.ts";
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -30,6 +31,7 @@ interface Harness {
 	runner: ExtensionRunner;
 	skills: ReturnType<typeof makeSkill>[];
 	agentDir: string;
+	sessionManager: SessionManager;
 }
 
 interface HarnessOptions {
@@ -39,6 +41,43 @@ interface HarnessOptions {
 	store?: unknown;
 	skills?: ReturnType<typeof makeSkill>[];
 	newSkillDefaultPin?: "auto" | "default" | "deferred" | null;
+	updateFullSkillCount?: number;
+	model?: unknown;
+}
+
+const noopActions = {
+	sendMessage: () => {},
+	sendUserMessage: () => {},
+	appendEntry: () => {},
+	appendUsage: () => {},
+	setSessionName: () => {},
+	getSessionName: () => undefined,
+	setLabel: () => {},
+	getActiveTools: () => [],
+	getAllTools: () => [],
+	getSettings: () => ({}),
+	setActiveTools: () => {},
+	refreshTools: () => {},
+	getCommands: () => [],
+	setModel: () => false,
+	getThinkingLevel: () => "off",
+	setThinkingLevel: () => {},
+};
+
+function contextActionsFor(model: unknown) {
+	return {
+		getModel: () => model,
+		getScopedModels: () => [],
+		isIdle: () => true,
+		isProjectTrusted: () => true,
+		getSignal: () => undefined,
+		abort: () => {},
+		hasPendingMessages: () => false,
+		shutdown: () => {},
+		getContextUsage: () => undefined,
+		compact: () => {},
+		getSystemPrompt: () => "",
+	};
 }
 
 function readyPins(): Record<string, { tier: string; updatedAtMs: number }> {
@@ -53,17 +92,25 @@ function defaultStore(): unknown {
 	return { version: 1, usage: {}, pins: readyPins() };
 }
 
-async function loadRunner(agentDir: string): Promise<ExtensionRunner> {
+async function loadRunner(
+	agentDir: string,
+	options: { sessionManager?: SessionManager; model?: unknown } = {},
+): Promise<ExtensionRunner> {
 	const loaded = await discoverAndLoadExtensions([projectRoot], projectRoot, agentDir);
 	expect(loaded.errors).toEqual([]);
 	expect(loaded.extensions.length).toBe(1);
 
+	const sessionManager = options.sessionManager ?? SessionManager.inMemory(projectRoot);
 	const runner = new ExtensionRunner(
 		loaded.extensions as Extension[],
 		createExtensionRuntime(),
 		projectRoot,
-		SessionManager.inMemory(projectRoot),
+		sessionManager,
 		{} as unknown as ModelRegistry,
+	);
+	runner.bindCore(
+		noopActions as never,
+		contextActionsFor(options.model) as never,
 	);
 
 	await runner.emit({ type: "session_start", reason: "startup" } as never);
@@ -92,6 +139,9 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 			enabled: options.enabled ?? true,
 			newSkillDefaultPin:
 				options.newSkillDefaultPin === undefined ? "auto" : options.newSkillDefaultPin,
+			...(options.updateFullSkillCount === undefined
+				? {}
+				: { updateFullSkillCount: options.updateFullSkillCount }),
 		}),
 	);
 	writeFileSync(
@@ -99,7 +149,8 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 		JSON.stringify(options.store ?? defaultStore()),
 	);
 
-	const runner = await loadRunner(agentDir);
+	const sessionManager = SessionManager.inMemory(projectRoot);
+	const runner = await loadRunner(agentDir, { sessionManager, model: options.model });
 	const skills =
 		options.skills ?? [
 			makeSkill("alpha", "Extract text and tables from PDF files."),
@@ -107,7 +158,50 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 			makeSkill("gamma", "Run database migrations against a local database."),
 		];
 
-	return { runner, skills, agentDir };
+	return { runner, skills, agentDir, sessionManager };
+}
+
+async function runBeforeAgentStartWith(
+	harnessValue: Harness,
+	{
+		messageType = "user",
+		prompt = "hello",
+		selectedTools = ["read", "bash", "edit", "write"],
+		hiddenTools = [] as string[],
+		sections = {} as Record<string, string>,
+		forceSystemPrompt,
+		skills = harnessValue.skills,
+	}: {
+		messageType?: "user" | "custom";
+		prompt?: string;
+		selectedTools?: string[];
+		hiddenTools?: string[];
+		sections?: Record<string, string>;
+		forceSystemPrompt?: string;
+		skills?: ReturnType<typeof makeSkill>[];
+	} = {},
+) {
+	const trigger =
+		messageType === "custom"
+			? {
+					messageType: "custom" as const,
+					message: {
+						role: "custom" as const,
+						customType: "test-custom",
+						content: prompt,
+						display: false,
+						timestamp: Date.now(),
+					},
+			  }
+			: { messageType: "user" as const, prompt, images: undefined };
+	return harnessValue.runner.emitBeforeAgentStart(trigger, {
+		cwd: projectRoot,
+		skills,
+		selectedTools,
+		hiddenTools,
+		sections,
+		...(forceSystemPrompt === undefined ? {} : { forceSystemPrompt }),
+	});
 }
 
 async function runBeforeAgentStart(
@@ -115,15 +209,20 @@ async function runBeforeAgentStart(
 	selectedTools = ["read", "bash", "edit", "write"],
 	skills = harnessValue.skills,
 ) {
-	return harnessValue.runner.emitBeforeAgentStart(
-		{ messageType: "user", prompt: "hello", images: undefined },
-		{
-			cwd: projectRoot,
-			skills,
-			selectedTools,
-			hiddenTools: [],
-			sections: {},
-		},
+	return runBeforeAgentStartWith(harnessValue, { selectedTools, skills });
+}
+
+function persistBeforeAgentStartMessages(
+	harnessValue: Harness,
+	result: Awaited<ReturnType<typeof runBeforeAgentStartWith>>,
+): string[] {
+	return result.messages.map((message) =>
+		harnessValue.sessionManager.appendCustomMessageEntry(
+			message.customType,
+			message.content,
+			message.display,
+			message.details,
+		),
 	);
 }
 
@@ -658,11 +757,14 @@ describe("e2e: passthrough when the catalog is not ready", () => {
 		// The effective catalog is now ready, so no not-ready warning is emitted.
 		expect(notify).not.toHaveBeenCalled();
 
-		const reloadedRunner = await loadRunner(value.agentDir);
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
 		const applied = await runBeforeAgentStart({
 			runner: reloadedRunner,
 			skills: value.skills,
 			agentDir: value.agentDir,
+			sessionManager: value.sessionManager,
 		});
 		expect(applied.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha"]);
 		expect(applied.systemPromptOptions.sections.pi_skills_deferred).toContain(
@@ -701,11 +803,14 @@ describe("e2e: passthrough when the catalog is not ready", () => {
 			"gamma",
 		]);
 
-		const reloadedRunner = await loadRunner(value.agentDir);
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
 		const applied = await runBeforeAgentStart({
 			runner: reloadedRunner,
 			skills: value.skills,
 			agentDir: value.agentDir,
+			sessionManager: value.sessionManager,
 		});
 		expect(applied.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["gamma"]);
 	});
@@ -770,11 +875,14 @@ describe("e2e: passthrough when the catalog is not ready", () => {
 		]);
 		expect(before.systemPromptOptions.sections).toEqual({});
 
-		const reloadedRunner = await loadRunner(value.agentDir);
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
 		const applied = await runBeforeAgentStart({
 			runner: reloadedRunner,
 			skills: value.skills,
 			agentDir: value.agentDir,
+			sessionManager: value.sessionManager,
 		});
 		expect(applied.systemPromptOptions.skills.map((skill) => skill.name)).toEqual([
 			"alpha",
@@ -801,5 +909,534 @@ describe("e2e: passthrough when the catalog is not ready", () => {
 		expect(notifications).toEqual([
 			{ message: "pi-skills-defer is disabled in its configuration.", level: "warning" },
 		]);
+	});
+});
+
+function autoPinsFor(skills: ReturnType<typeof makeSkill>[]) {
+	return Object.fromEntries(
+		skills.map((skill) => [skill.name, { tier: "auto", updatedAtMs: 1 }]),
+	);
+}
+
+function appendSearchResult(
+	value: Harness,
+	hits: Array<{ name: string; description?: string; location?: string; score?: number }>,
+	isError = false,
+) {
+	value.sessionManager.appendMessage({
+		role: "toolResult",
+		toolCallId: "call-search",
+		toolName: "skills_search",
+		content: [{ type: "text", text: "Matching deferred skills" }],
+		isError,
+		details: { hits },
+		timestamp: Date.now(),
+	} as never);
+}
+
+function writeMeasurementSkills(agentDir: string, count = 331) {
+	const skills: ReturnType<typeof makeSkill>[] = [];
+	for (let index = 1; index <= count; index += 1) {
+		const suffix = String(index).padStart(3, "0");
+		const name = `fixture-skill-${suffix}`;
+		const dir = join(agentDir, "skills", name);
+		mkdirSync(dir, { recursive: true });
+		const filePath = join(dir, "SKILL.md");
+		const description = `Synthetic fixture skill ${suffix} for indexing probes.`;
+		const triggers = index === 9 ? ["measurement-only-trigger"] : [];
+		const lines = ["---", `name: ${name}`, `description: ${description}`];
+		if (triggers.length > 0) {
+			lines.push("triggers:");
+			for (const trigger of triggers) lines.push(`  - ${trigger}`);
+		}
+		lines.push("---", "", `# ${name}`, "", "Fixture body.", "");
+		writeFileSync(filePath, lines.join("\n"));
+		skills.push({
+			name,
+			description,
+			filePath,
+			baseDir: dir,
+			sourceInfo: createSyntheticSourceInfo(filePath, { source: "measurement" }),
+			disableModelInvocation: false,
+		});
+	}
+	return skills;
+}
+
+describe("e2e: availability update push", () => {
+	it("pushes matching deferred skills as a hidden custom message", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(result.messages).toHaveLength(1);
+		const message = result.messages[0]!;
+		expect(message.customType).toBe(AVAILABILITY_UPDATE_TYPE);
+		expect(message.display).toBe(false);
+		expect(message.details).toEqual({ full: ["gamma"], nameOnly: [] });
+		expect(message.content).toContain("<system-availability-update>");
+		expect(message.content).toContain("<name>gamma</name>");
+		expect(message.content).toContain(
+			"<description>Run database migrations against a local database.</description>",
+		);
+		expect(message.content).not.toContain("<name>alpha</name>");
+		expect(message.content).not.toContain("<name>beta</name>");
+	});
+
+	it("does not repeat a full description on the next turn", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(first.messages).toHaveLength(1);
+		persistBeforeAgentStartMessages(value, first);
+
+		const second = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(second.messages).toHaveLength(0);
+	});
+
+	it("suppresses later pushes after a successful skills_search tool result", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		appendSearchResult(value, [
+			{
+				name: "gamma",
+				description: "Run database migrations against a local database.",
+				location: "/skills/gamma/SKILL.md",
+				score: 1,
+			},
+		]);
+		const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(result.messages).toHaveLength(0);
+	});
+
+	it("does not treat a failed skills_search tool result as sent", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		appendSearchResult(value, [{ name: "gamma" }], true);
+		const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(result.messages).toHaveLength(1);
+		expect(result.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+	});
+
+	it("dedupes name-only entries and upgrades them when they enter full slots", async () => {
+		const skills = [
+			makeSkill("first", "Covers database migration workflows."),
+			makeSkill("second", "Also covers database migration workflows."),
+		];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: { version: 1, usage: {}, pins: autoPinsFor(skills) },
+			updateFullSkillCount: 1,
+		});
+
+		const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(first.messages).toHaveLength(1);
+		expect(first.messages[0]!.details).toEqual({
+			full: ["first"],
+			nameOnly: ["second"],
+		});
+		persistBeforeAgentStartMessages(value, first);
+
+		const second = await runBeforeAgentStartWith(value, { prompt: "second" });
+		expect(second.messages).toHaveLength(1);
+		expect(second.messages[0]!.details).toEqual({ full: ["second"], nameOnly: [] });
+		expect(second.messages[0]!.content).toContain(
+			"<description>Also covers database migration workflows.</description>",
+		);
+		expect(second.messages[0]!.content).not.toContain("<name>first</name>");
+	});
+
+	it("sends only name-only entries when updateFullSkillCount is 0", async () => {
+		const skills = [
+			makeSkill("first", "Covers database migration workflows."),
+			makeSkill("second", "Also covers database migration workflows."),
+		];
+		const value = await harness({
+			defaultSkillCount: 0,
+			skills,
+			store: { version: 1, usage: {}, pins: autoPinsFor(skills) },
+			updateFullSkillCount: 0,
+		});
+		const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(result.messages).toHaveLength(1);
+		expect(result.messages[0]!.details).toEqual({
+			full: [],
+			nameOnly: ["first", "second"],
+		});
+		expect(result.messages[0]!.content).toContain(
+			"Some skills matching the current message are listed by name only",
+		);
+		expect(result.messages[0]!.content).not.toContain("<description>");
+	});
+
+	it("resends after a context_edit deletes the update and respects non-empty replacements", async () => {
+		const replacedValue = await harness({ defaultSkillCount: 1 });
+		const replacedFirst = await runBeforeAgentStartWith(replacedValue, {
+			prompt: "database migration",
+		});
+		const [replacedId] = persistBeforeAgentStartMessages(replacedValue, replacedFirst);
+		replacedValue.sessionManager.appendContextEdit(replacedId!, { content: "trimmed" });
+		const afterReplace = await runBeforeAgentStartWith(replacedValue, {
+			prompt: "database migration",
+		});
+		expect(afterReplace.messages).toHaveLength(0);
+
+		const deletedValue = await harness({ defaultSkillCount: 1 });
+		const deletedFirst = await runBeforeAgentStartWith(deletedValue, {
+			prompt: "database migration",
+		});
+		const [deletedId] = persistBeforeAgentStartMessages(deletedValue, deletedFirst);
+		deletedValue.sessionManager.appendContextEdit(deletedId!, null);
+		const afterDelete = await runBeforeAgentStartWith(deletedValue, {
+			prompt: "database migration",
+		});
+		expect(afterDelete.messages).toHaveLength(1);
+		expect(afterDelete.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+
+		// A later non-null edit for the same target wins over the earlier delete.
+		deletedValue.sessionManager.appendContextEdit(deletedId!, { content: "restored" });
+		const afterRestore = await runBeforeAgentStartWith(deletedValue, {
+			prompt: "database migration",
+		});
+		expect(afterRestore.messages).toHaveLength(0);
+	});
+
+	it("retains dedupe for updates inside the compaction retained range", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const keepFrom = value.sessionManager.appendMessage({
+			role: "user",
+			content: "first",
+			timestamp: Date.now(),
+		} as never);
+		const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		persistBeforeAgentStartMessages(value, first);
+		value.sessionManager.appendCompaction("summary", keepFrom, 100);
+		await value.runner.emit({ type: "session_compact" } as never);
+
+		const second = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(second.messages).toHaveLength(0);
+	});
+
+	it("allows resending after compaction drops the old update", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		persistBeforeAgentStartMessages(value, first);
+		const keepFrom = value.sessionManager.appendMessage({
+			role: "user",
+			content: "later",
+			timestamp: Date.now(),
+		} as never);
+		value.sessionManager.appendCompaction("summary", keepFrom, 100);
+		await value.runner.emit({ type: "session_compact" } as never);
+
+		const second = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(second.messages).toHaveLength(1);
+		expect(second.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+	});
+
+	it("skips the whole turn for a live /skill: block including residual text", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const prompt =
+			'<skill name="gamma" location="/skills/gamma/SKILL.md">\nDo the thing.\n</skill>\n\nplease do database migration';
+		const result = await runBeforeAgentStartWith(value, { prompt });
+		expect(result.messages).toHaveLength(0);
+	});
+
+	it("does not skip for a stale skill block or a plain slash mention", async () => {
+		const staleValue = await harness({ defaultSkillCount: 1 });
+		const stale = await runBeforeAgentStartWith(staleValue, {
+			prompt:
+				'<skill name="missing" location="/skills/missing/SKILL.md">\nDo the thing.\n</skill>\n\ndatabase migration',
+		});
+		expect(stale.messages).toHaveLength(1);
+		expect(stale.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+
+		const mentionValue = await harness({ defaultSkillCount: 1 });
+		const mention = await runBeforeAgentStartWith(mentionValue, {
+			prompt: "use /skill:gamma for database migration",
+		});
+		expect(mention.messages).toHaveLength(1);
+	});
+
+	it("does not trigger on custom messages", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const result = await runBeforeAgentStartWith(value, {
+			messageType: "custom",
+			prompt: "database migration",
+		});
+		expect(result.messages).toHaveLength(0);
+	});
+
+	it("skips pushes while disabled, passthrough, forced or without a reader", async () => {
+		const disabled = await harness({ defaultSkillCount: 1, enabled: false });
+		expect(
+			(await runBeforeAgentStartWith(disabled, { prompt: "database migration" })).messages,
+		).toHaveLength(0);
+
+		const passthrough = await harness({ defaultSkillCount: 1, newSkillDefaultPin: null });
+		expect(
+			(await runBeforeAgentStartWith(passthrough, { prompt: "database migration" })).messages,
+		).toHaveLength(0);
+
+		const forced = await harness({ defaultSkillCount: 1 });
+		expect(
+			(
+				await runBeforeAgentStartWith(forced, {
+					prompt: "database migration",
+					forceSystemPrompt: "FORCED",
+				})
+			).messages,
+		).toHaveLength(0);
+
+		const noReader = await harness({ defaultSkillCount: 1 });
+		expect(
+			(
+				await runBeforeAgentStartWith(noReader, {
+					prompt: "database migration",
+					selectedTools: ["edit", "write"],
+				})
+			).messages,
+		).toHaveLength(0);
+	});
+
+	it("pushes in takeover mode", async () => {
+		const value = await harness({ defaultSkillCount: 1, renderMode: "takeover" });
+		const result = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		expect(result.messages).toHaveLength(1);
+		expect(result.messages[0]!.details).toEqual({ full: ["gamma"], nameOnly: [] });
+	});
+});
+
+describe("e2e: request-time system role mapping", () => {
+	const eligibleModel = {
+		api: "openai-completions",
+		compat: { supportsMidConvoSystemMessages: true },
+	};
+	const baseMessages = () => [
+		{ role: "system", content: "BASE_SYSTEM", timestamp: 1 },
+		{ role: "user", content: "hello", timestamp: 2 },
+		{
+			role: "custom",
+			customType: AVAILABILITY_UPDATE_TYPE,
+			content: "<system-availability-update>\nupdate\n</system-availability-update>",
+			display: false,
+			timestamp: 3,
+		},
+		{ role: "custom", customType: "other", content: "other", display: false, timestamp: 4 },
+	];
+
+	it("maps own custom messages in place on whitelisted compatible models", async () => {
+		const value = await harness({ defaultSkillCount: 1, model: eligibleModel });
+		const result = await value.runner.emitContext(baseMessages() as never);
+		expect(result).toEqual([
+			{ role: "system", content: "BASE_SYSTEM", timestamp: 1 },
+			{ role: "user", content: "hello", timestamp: 2 },
+			{
+				role: "system",
+				content: "<system-availability-update>\nupdate\n</system-availability-update>",
+				timestamp: 3,
+			},
+			{ role: "custom", customType: "other", content: "other", display: false, timestamp: 4 },
+		]);
+	});
+
+	it("leaves messages unchanged for non-whitelisted or incompatible models", async () => {
+		for (const model of [
+			{ api: "anthropic-messages", compat: { supportsMidConvoSystemMessages: true } },
+			{ api: "openai-completions", compat: { supportsMidConvoSystemMessages: false } },
+			{ api: "openai-completions" },
+		]) {
+			const value = await harness({ defaultSkillCount: 1, model });
+			const messages = baseMessages();
+			const result = await value.runner.emitContext(messages as never);
+			expect(result).toEqual(messages);
+		}
+	});
+
+	it("still maps historical updates after passthrough is latched", async () => {
+		const value = await harness({
+			defaultSkillCount: 1,
+			newSkillDefaultPin: null,
+			model: eligibleModel,
+		});
+		await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		const result = await value.runner.emitContext(baseMessages() as never);
+		expect(result[2]).toEqual({
+			role: "system",
+			content: "<system-availability-update>\nupdate\n</system-availability-update>",
+			timestamp: 3,
+		});
+	});
+
+	it("does not register the handler when the extension is disabled", async () => {
+		const value = await harness({ defaultSkillCount: 1, enabled: false, model: eligibleModel });
+		const messages = baseMessages();
+		const result = await value.runner.emitContext(messages as never);
+		expect(result).toEqual(messages);
+	});
+});
+
+describe("e2e: availability update persists across reload, resume and fork", () => {
+	it("keeps dedupe across /reload using the same session projection", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+		persistBeforeAgentStartMessages(value, first);
+
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
+		const second = await runBeforeAgentStartWith(
+			{ ...value, runner: reloadedRunner },
+			{ prompt: "database migration" },
+		);
+		expect(second.messages).toHaveLength(0);
+	});
+
+	it("keeps dedupe across resume from a persisted session file", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const sessionDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-session-"));
+		const saved = SessionManager.create(projectRoot, sessionDir);
+		saved.appendMessage({ role: "user", content: "first", timestamp: Date.now() } as never);
+		saved.appendCustomMessageEntry(
+			AVAILABILITY_UPDATE_TYPE,
+			"<system-availability-update>\nold\n</system-availability-update>",
+			false,
+			{ full: ["gamma"], nameOnly: [] },
+		);
+		const sessionFile = saved.getSessionFile();
+		expect(sessionFile).toBeDefined();
+
+		const reopenedManager = SessionManager.open(sessionFile!);
+		const reopenedRunner = await loadRunner(value.agentDir, {
+			sessionManager: reopenedManager,
+		});
+		const result = await runBeforeAgentStartWith(
+			{ ...value, runner: reopenedRunner, sessionManager: reopenedManager },
+			{ prompt: "database migration" },
+		);
+		expect(result.messages).toHaveLength(0);
+	});
+
+	it("keeps dedupe across fork by inheriting branch history", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const sessionDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-session-"));
+		const saved = SessionManager.create(projectRoot, sessionDir);
+		saved.appendMessage({ role: "user", content: "first", timestamp: Date.now() } as never);
+		saved.appendCustomMessageEntry(
+			AVAILABILITY_UPDATE_TYPE,
+			"<system-availability-update>\nold\n</system-availability-update>",
+			false,
+			{ full: ["gamma"], nameOnly: [] },
+		);
+		const sessionFile = saved.getSessionFile();
+		expect(sessionFile).toBeDefined();
+
+		const forkDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-fork-"));
+		const forkedManager = SessionManager.forkFrom(sessionFile!, projectRoot, forkDir);
+		const forkedRunner = await loadRunner(value.agentDir, {
+			sessionManager: forkedManager,
+		});
+		const result = await runBeforeAgentStartWith(
+			{ ...value, runner: forkedRunner, sessionManager: forkedManager },
+			{ prompt: "database migration" },
+		);
+		expect(result.messages).toHaveLength(0);
+	});
+});
+
+describe("e2e: availability update fail-soft", () => {
+	it("keeps the catalog applied and warns once per session", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const projectionSpy = vi
+			.spyOn(value.sessionManager, "buildSessionProjection")
+			.mockImplementation(() => {
+				throw new Error("boom-1");
+			});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const first = await runBeforeAgentStartWith(value, { prompt: "database migration" });
+			expect(first.messages).toHaveLength(0);
+			expect(first.systemPromptOptions.skills.map((skill) => skill.name)).toEqual(["alpha"]);
+			expect(first.systemPromptOptions.sections.pi_skills_deferred).toBeDefined();
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+			expect(errorSpy.mock.calls[0]?.[0]).toContain(
+				"availability update failed; skipping this turn: boom-1",
+			);
+
+			projectionSpy.mockImplementation(() => {
+				throw new Error("boom-2");
+			});
+			await runBeforeAgentStartWith(value, { prompt: "database migration" });
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+
+			await value.runner.emit({ type: "session_start", reason: "startup" } as never);
+			await runBeforeAgentStartWith(value, { prompt: "database migration" });
+			expect(errorSpy).toHaveBeenCalledTimes(2);
+			expect(errorSpy.mock.calls[1]?.[0]).toContain("boom-2");
+		} finally {
+			projectionSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+});
+
+describe("e2e: measurement", () => {
+	it("measurement: records cold, warm and long-session timings", async () => {
+		const count = 331;
+		const names = Array.from(
+			{ length: count },
+			(_, index) => `fixture-skill-${String(index + 1).padStart(3, "0")}`,
+		);
+		const store = {
+			version: 1,
+			usage: Object.fromEntries(
+				names.map((name) => [name, { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: 0 }]),
+			),
+			pins: Object.fromEntries(
+				names.map((name) => [name, { tier: "auto", updatedAtMs: 1 }]),
+			),
+		};
+		const value = await harness({
+			store,
+			newSkillDefaultPin: "auto",
+			defaultSkillCount: 8,
+			updateFullSkillCount: 3,
+		});
+		const skills = writeMeasurementSkills(value.agentDir, count);
+		const run = (prompt: string) =>
+			runBeforeAgentStartWith(value, { prompt, skills, selectedTools: ["read", "bash"] });
+
+		let started = performance.now();
+		const cold = await run("measurement-only-trigger");
+		const coldStartMs = performance.now() - started;
+		expect(cold.messages).toHaveLength(1);
+		expect(cold.messages[0]!.content).toContain("<system-availability-update>");
+		expect(cold.messages[0]!.content).toContain("<name>fixture-skill-009</name>");
+		expect(cold.messages[0]!.content).toContain(
+			"<description>Synthetic fixture skill 009 for indexing probes.</description>",
+		);
+
+		started = performance.now();
+		await run("measurement-only-trigger");
+		const warmMs = performance.now() - started;
+
+		for (let index = 1; index <= 300; index += 1) {
+			value.sessionManager.appendCustomMessageEntry(
+				AVAILABILITY_UPDATE_TYPE,
+				"<system-availability-update>filler</system-availability-update>",
+				false,
+				{ full: [`measurement-filler-${index}`], nameOnly: [] },
+			);
+		}
+		started = performance.now();
+		await run("measurement-only-trigger");
+		const longSessionMs = performance.now() - started;
+
+		const measurements = {
+			skillCount: count,
+			deferredCount: count - 8,
+			sessionEntries: 300,
+			coldStartMs,
+			warmMs,
+			longSessionMs,
+		};
+		console.log(`PI_SKILLS_DEFER_MEASUREMENTS ${JSON.stringify(measurements)}`);
+		expect(measurements.deferredCount).toBe(323);
 	});
 });

@@ -72,4 +72,6 @@ export interface Config {
 	queryMaxChars: number;
 	/** Default pin for newly discovered skills; `null` means not configured yet. */
 	newSkillDefaultPin: PinValue | null;
+	/** Maximum full descriptions per `<system-availability-update>`; `0` sends name-only entries only. */
+	updateFullSkillCount: number;
 }

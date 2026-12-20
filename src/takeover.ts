@@ -1,5 +1,5 @@
 import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
-import { escapeXml } from "./render.ts";
+import { renderSkillEntry } from "./render.ts";
 import type { FileReadTool } from "./render.ts";
 import type { SkillInfo } from "./types.ts";
 
@@ -34,12 +34,7 @@ const TAKEOVER_HEADER: Record<FileReadTool, string> = {
 };
 
 function renderNameOnlyEntry(skill: SkillInfo): string {
-	return [
-		"  <skill>",
-		`    <name>${escapeXml(skill.name)}</name>`,
-		`    <location>${escapeXml(skill.filePath)}</location>`,
-		"  </skill>",
-	].join("\n");
+	return renderSkillEntry({ name: skill.name, location: skill.filePath }, false);
 }
 
 function countOccurrences(haystack: string, needle: string): number {

@@ -14,6 +14,7 @@ export const DEFAULT_CONFIG: Config = {
 	maxSearchResultsHardLimit: 8,
 	queryMaxChars: 2000,
 	newSkillDefaultPin: null,
+	updateFullSkillCount: 3,
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -80,6 +81,10 @@ export function resolveConfig(raw: unknown): Config {
 		newSkillDefaultPin: isPinValue(record.newSkillDefaultPin)
 			? record.newSkillDefaultPin
 			: DEFAULT_CONFIG.newSkillDefaultPin,
+		updateFullSkillCount: readNonNegativeInt(
+			record.updateFullSkillCount,
+			DEFAULT_CONFIG.updateFullSkillCount,
+		),
 	};
 }
 

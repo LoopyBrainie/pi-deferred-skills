@@ -7,13 +7,20 @@ import { type Classification, classify, isCatalogReady, skillSetFingerprint, toS
 import { completeSkillsCommand, handleSkillsCommand } from "./command.ts";
 import { DEFAULT_CONFIG, resolveConfig, writeNewSkillDefaultPin } from "./config.ts";
 import { planSetup } from "./guide.ts";
-import { buildNotice, resolveFileReadTool } from "./render.ts";
+import { buildNotice, renderAvailabilityUpdate, resolveFileReadTool } from "./render.ts";
 import { type SearchIndex, type SkillSearchEntry, buildSearchIndex, searchSkills } from "./search.ts";
 import { emptyStore, markSeen, applyDelta, emptyDelta, mergeDeltas, readStore, recordUse, setPins as setPinsEntry, writeStore } from "./store.ts";
 import { type SkillRow } from "./skills-ui.ts";
 import { withFileLock } from "./lock.ts";
 import { detectSkillUsage } from "./tracker.ts";
 import { extractTriggers } from "./triggers.ts";
+import {
+	AVAILABILITY_UPDATE_TYPE,
+	collectSentSkills,
+	selectAvailabilityUpdate,
+	supportsSystemUpgrade,
+	upgradeAvailabilityMessages,
+} from "./update.ts";
 import { isPinValue, type Config, type PinValue, type SkillInfo, type StoreData } from "./types.ts";
 
 const DATA_DIR_NAME = "pi-skills-defer";
@@ -86,6 +93,12 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		warned.add(message);
 		// stderr on purpose: these are operator diagnostics, and stdout belongs
 		// to pi's own output (including the JSON event stream).
+		console.error(`[pi-skills-defer] ${message}`);
+	}
+
+	function warnOnceByKey(key: string, message: string): void {
+		if (warned.has(key)) return;
+		warned.add(key);
 		console.error(`[pi-skills-defer] ${message}`);
 	}
 
@@ -290,6 +303,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		epochDirty = true;
 		searchIndex = undefined;
 		incompleteNotified = false;
+		warned.delete("availability-update-failed");
 	});
 
 	pi.on("session_compact", async () => {
@@ -331,10 +345,12 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		// A `/skill:<name>` invocation is expanded by pi into a skill block
 		// before this event fires, so the block is the reliable signal that the
 		// skill was used on purpose.
+		let explicitSkillBlock = false;
 		if (event.messageType === "user") {
 			const block = parseSkillBlock(event.prompt);
 			if (block && current.some((skill) => skill.name === block.name)) {
 				noteUse(block.name, Date.now());
+				explicitSkillBlock = true;
 			}
 		}
 
@@ -374,7 +390,72 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		for (const [key, value] of Object.entries(applied.sections)) {
 			if (options.sections[key] !== value) options.sections[key] = value;
 		}
+
+		// Automatic availability update. This runs after the catalog has been
+		// applied and is isolated in its own try/catch: a failure here must not
+		// undo the tier filtering or the section write above.
+		let pushMessage:
+			| {
+					customType: string;
+					content: string;
+					display: boolean;
+					details: { full: string[]; nameOnly: string[] };
+			  }
+			| undefined;
+		try {
+			if (
+				event.messageType === "user" &&
+				!explicitSkillBlock &&
+				options.forceSystemPrompt === undefined &&
+				reader !== undefined
+			) {
+				const query = event.prompt.slice(0, config.queryMaxChars);
+				if (query.trim().length > 0) {
+					const index = ensureSearchIndex();
+					const hits = searchSkills(
+						index,
+						query,
+						index.entries.size,
+						config.triggerThreshold,
+					);
+					const projection = ctx.sessionManager.buildSessionProjection();
+					const sent = collectSentSkills(projection.entries);
+					const selected = selectAvailabilityUpdate(
+						hits,
+						sent.full,
+						sent.nameOnly,
+						config.updateFullSkillCount,
+					);
+					if (selected.full.length + selected.nameOnly.length > 0) {
+						pushMessage = {
+							customType: AVAILABILITY_UPDATE_TYPE,
+							content: renderAvailabilityUpdate(selected.full, selected.nameOnly, reader),
+							display: false,
+							details: {
+								full: selected.full.map((hit) => hit.name),
+								nameOnly: selected.nameOnly.map((hit) => hit.name),
+							},
+						};
+					}
+				}
+			}
+		} catch (error) {
+			warnOnceByKey(
+				"availability-update-failed",
+				`availability update failed; skipping this turn: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+
+		if (pushMessage) return { message: pushMessage };
 	});
+
+	if (config.enabled) {
+		pi.on("context_with_system", (event, ctx) => {
+			const eligible = supportsSystemUpgrade(ctx.model);
+			const messages = upgradeAvailabilityMessages(event.messages, eligible);
+			return messages ? { messages } : undefined;
+		});
+	}
 
 	pi.on("tool_result", async (event, ctx) => {
 		if (!config.enabled || sessionPassthrough) return;

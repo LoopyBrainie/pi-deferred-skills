@@ -9,8 +9,10 @@ text you mostly never use. `pi-skills-defer` splits the catalog in two:
 - **default** skills keep their full name, description and location, rendered
   by pi itself, byte for byte as if pi were rendering that same subset on its
   own;
-- **deferred** skills are listed by name and location only, and the model looks
-  them up on demand with the `skills_search` tool.
+- **deferred** skills are listed by name and location only. Relevant deferred
+  skills are also announced automatically through a
+  `<system-availability-update>` message when a user message matches them, and
+  the model can look them up on demand with the `skills_search` tool.
 
 The prompt stays cache-friendly: as long as the split does not change, the
 rendered section is byte-identical between runs, so pi's section diff produces
@@ -81,6 +83,55 @@ skills_search { "query": "convert a spreadsheet to csv" }
 
 and gets back the matching skills with their descriptions and file paths. It
 then loads one with the ordinary `read` tool, exactly like any other pi skill.
+
+### Automatic availability updates
+
+On every user message the extension searches the deferred catalog with the
+same triggers and scoring as `skills_search`. Up to `updateFullSkillCount`
+matching skills are sent with their full description; any remaining matches
+are listed by name and location only, using the same `<skill>` format as
+`<available_skills>`. The message is stored in the conversation as a hidden
+`custom` message (not shown in the TUI):
+
+```
+<system-availability-update>
+The following skills match the current message; use the read tool to load a skill's file when the task matches its description.
+  <skill>
+    <name>gamma</name>
+    <description>Run database migrations against a local database.</description>
+    <location>/home/you/.pi/skills/gamma/SKILL.md</location>
+  </skill>
+</system-availability-update>
+```
+
+When the message also contains name-only entries, its first line is instead:
+
+```
+Some skills matching the current message are listed by name only: their descriptions are withheld. Use the skills_search tool to see what a skill does, then use the read tool to load a skill's file when the task matches its description.
+```
+
+Rules:
+
+- Only `messageType: "user"` runs trigger an update. Custom messages do not.
+  Prompts expanded from a live `/skill:<name>` block skip the update for that
+  turn entirely.
+- Full descriptions and name-only names are both deduplicated against the
+  current session projection. A skill is sent with its full description at most
+  once until compaction or a `context_edit` removes that message. Name-only
+  entries are not repeated either, but a skill listed by name only can be
+  upgraded to a full entry in a later turn.
+- Successful `skills_search` tool results count as already sent for later
+  automatic updates. Explicit repeated searches still return their results;
+  the tool's contract is unchanged.
+- `skills_search` remains available as the active lookup path. Updates are
+  stored as `custom` messages and converted to a `user` text block at request
+  time. On models where `compat.supportsMidConvoSystemMessages` is `true` and
+  the API is a verified one (`openai-completions` or `openai-responses`), the
+  message is mapped in place to `role: "system"` before the provider request.
+  Other models keep the `custom → user` fallback. This mapping still applies
+  to historical update messages while the catalog is in passthrough.
+- If evaluating the update fails, the turn continues without an update and the
+  extension logs one diagnostic per session on stderr.
 
 ## Which skills stay in the default tier
 
@@ -154,7 +205,8 @@ below are the defaults.
   "maxSearchResults": 3,
   "maxSearchResultsHardLimit": 8,
   "queryMaxChars": 2000,
-  "newSkillDefaultPin": null
+  "newSkillDefaultPin": null,
+  "updateFullSkillCount": 3
 }
 ```
 
@@ -170,6 +222,7 @@ below are the defaults.
 | `maxSearchResultsHardLimit` | Upper bound on search hits. |
 | `queryMaxChars` | Characters taken from a search query. |
 | `newSkillDefaultPin` | Default pin for newly discovered skills: `auto`, `default`, `deferred`, or `null` when not configured yet. |
+| `updateFullSkillCount` | Maximum full descriptions in one automatic update; default `3`. `0` sends no full descriptions and lists all matching unsent skills by name only. Finite negative values are clamped to `0`; non-numeric or non-finite values fall back to `3`. |
 
 Writing `newSkillDefaultPin` preserves other fields and unknown keys in
 `config.json`; a corrupt or foreign-versioned file is never overwritten. The

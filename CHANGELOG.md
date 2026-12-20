@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Added automatic `<system-availability-update>` pushes for relevant deferred
+  skills on user messages, coexisting with `skills_search`. Each push contains
+  at most `updateFullSkillCount` full descriptions and lists remaining matches
+  by name and location only.
+- Full descriptions and name-only listings are deduplicated from the live
+  session projection, covering compaction, `context_edit`, `/reload`, resume
+  and fork. Successful `skills_search` results count toward later automatic
+  update dedupe; explicit repeated searches still return their results.
+- Added the `updateFullSkillCount` configuration field (default `3`; `0` sends
+  name-only entries only; finite negatives clamp to `0`; invalid or non-finite
+  values fall back to `3`).
+- Added request-time mapping of own update messages from `custom` to `system`
+  on models that declare `compat.supportsMidConvoSystemMessages: true` and use
+  `openai-completions` or `openai-responses`. Other models and
+  `anthropic-messages` keep the `custom → user` conversion. The mapping still
+  applies to historical updates during passthrough.
+- Push evaluation failures are isolated from catalog updates and reported once
+  per session on stderr.
+
 ## 0.1.0
 
 Initial release.

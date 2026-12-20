@@ -68,6 +68,7 @@ const SEPARATE_CONFIG = {
 	enabled: true,
 	renderMode: "separate",
 	defaultSkillCount: 2,
+	newSkillDefaultPin: "auto",
 };
 
 const DEFAULT_NAMES = ["alpha", "beta"];
@@ -105,7 +106,9 @@ function preseedStore() {
 			delta: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 1 },
 			epsilon: { useCount: 0, lastUsedAtMs: 0, firstSeenAtMs: stale + 2 },
 		},
-		pins: {},
+		pins: Object.fromEntries(
+			SKILLS.map((skill) => [skill.name, { tier: "auto", updatedAtMs: 1 }]),
+		),
 	};
 }
 
@@ -314,6 +317,40 @@ function requestToolOutputs(request) {
 	return outputs;
 }
 
+function requestToolCallNames(request) {
+	const body = request.json;
+	const names = [];
+	const collect = (entry) => {
+		if (!entry || typeof entry !== "object") return;
+		if (entry.type === "function_call" || entry.type === "custom_tool_call") {
+			if (typeof entry.name === "string") names.push(entry.name);
+		} else if (Array.isArray(entry.tool_calls)) {
+			for (const call of entry.tool_calls) {
+				if (typeof call?.function?.name === "string") names.push(call.function.name);
+			}
+		}
+	};
+	if (Array.isArray(body.input)) body.input.forEach(collect);
+	if (Array.isArray(body.messages)) body.messages.forEach(collect);
+	return names;
+}
+
+function collectStrings(value, out = []) {
+	if (typeof value === "string") {
+		out.push(value);
+	} else if (Array.isArray(value)) {
+		for (const entry of value) collectStrings(entry, out);
+	} else if (value && typeof value === "object") {
+		for (const entry of Object.values(value)) collectStrings(entry, out);
+	}
+	return out;
+}
+
+function extractUpdateBlockFromRequest(request) {
+	const text = collectStrings(request.json).join("\n");
+	return extractTagBlock(text, "system-availability-update");
+}
+
 function extractTagBlock(text, tag) {
 	const open = `<${tag}>`;
 	const close = `</${tag}>`;
@@ -326,6 +363,7 @@ function extractTagBlock(text, tag) {
 
 const scenarios = [];
 const probes = [];
+const observations = [];
 
 async function scenario(name, fn) {
 	try {
@@ -439,6 +477,35 @@ await probe("real: live model can search and read a deferred skill through the p
 	assert.ok(data.usage.gamma.useCount >= 1, "gamma usage was not recorded");
 });
 
+
+await probe("real: goal 8 availability observation", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const prompt =
+		"We are planning a blue-green cutover for our database. Use the matching skill directly if one is available; reply DONE when finished.";
+	const run = await runPi({ label: "real-goal8-observation", prompt });
+	assertProviderOk(run);
+	const updateBlock = run.requests
+		.map(extractUpdateBlockFromRequest)
+		.find((block) => block !== undefined);
+	const outputs = run.requests.flatMap(requestToolOutputs);
+	const calledSkillsSearch =
+		run.requests.some((request) => requestToolCallNames(request).includes("skills_search")) ||
+		outputs.some((text) => text.includes("Matching deferred skills"));
+	const readSkills = SKILLS.filter((skill) =>
+		outputs.some((text) => text.includes(skill.body)),
+	).map((skill) => skill.name);
+	const observation = {
+		label: run.label,
+		prompt,
+		updateChars: updateBlock?.length ?? 0,
+		calledSkillsSearch,
+		directRead: readSkills.length > 0,
+		readSkills,
+	};
+	observations.push(observation);
+	return observation;
+});
+
 proxy.stop();
 
 const failures = scenarios.filter((entry) => entry.status === "fail");
@@ -451,6 +518,7 @@ const report = {
 	captureDir: CAPTURE_DIR,
 	scenarios,
 	probes,
+	observations,
 };
 writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2), "utf8");
 console.log(

@@ -49,6 +49,7 @@ describe("packaging", () => {
 			"package/src/tracker.ts",
 			"package/src/triggers.ts",
 			"package/src/types.ts",
+			"package/src/update.ts",
 		]);
 	}, 60_000);
 

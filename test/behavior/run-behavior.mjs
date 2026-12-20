@@ -213,33 +213,56 @@ function prepareCase({
 	}
 }
 
+function modelDefinition(id, name, { reasoning = false, compat } = {}) {
+	return {
+		id,
+		name,
+		reasoning,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 128000,
+		maxTokens: 4096,
+		...(compat === undefined ? {} : { compat }),
+	};
+}
+
 function writeModels(runId, port) {
+	const baseUrl = `http://127.0.0.1:${port}/r/${runId}/v1`;
+	const compatOn = { supportsMidConvoSystemMessages: true };
+	const compatOff = { supportsMidConvoSystemMessages: false };
 	const config = {
 		providers: {
 			stub: {
 				name: "Stub Provider",
-				baseUrl: `http://127.0.0.1:${port}/r/${runId}/v1`,
+				baseUrl,
 				api: "openai-completions",
 				apiKey: "stub-key",
 				models: [
-					{
-						id: "stub-model",
-						name: "Stub Model",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
-					},
-					{
-						id: "stub-model-2",
-						name: "Stub Model 2",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
-					},
+					modelDefinition("stub-model", "Stub Model"),
+					modelDefinition("stub-model-2", "Stub Model 2"),
+					modelDefinition("stub-model-compat", "Stub Model Compat", { compat: compatOn }),
+					modelDefinition("stub-model-compat-false", "Stub Model Compat False", {
+						compat: compatOff,
+					}),
+				],
+			},
+			"stub-responses": {
+				name: "Stub Responses Provider",
+				baseUrl,
+				api: "openai-responses",
+				apiKey: "stub-key",
+				models: [
+					modelDefinition("stub-responses-model", "Stub Responses Model"),
+					modelDefinition("stub-responses-compat", "Stub Responses Compat", {
+						compat: compatOn,
+					}),
+					modelDefinition("stub-responses-compat-false", "Stub Responses Compat False", {
+						compat: compatOff,
+					}),
+					modelDefinition("stub-responses-reasoning", "Stub Responses Reasoning", {
+						reasoning: true,
+						compat: compatOn,
+					}),
 				],
 			},
 		},
@@ -274,6 +297,8 @@ async function runPi({
 	mode = "text",
 	tools,
 	extraArgs = [],
+	provider = "stub",
+	model = "stub-model",
 } = {}) {
 	runSequence += 1;
 	const runId = `r${String(runSequence).padStart(2, "0")}-${slug(label)}`;
@@ -290,9 +315,9 @@ async function runPi({
 		"--agent-dir",
 		AGENT,
 		"--provider",
-		"stub",
+		provider,
 		"--model",
-		"stub-model",
+		model,
 		...(tools ? ["--tools", tools] : []),
 		...extraArgs,
 		"--",
@@ -318,6 +343,14 @@ async function runPi({
 	]);
 	clearTimeout(timer);
 
+	for (const [index, request] of run.requests.entries()) {
+		requestBytes.push({
+			scenario: currentScenario,
+			label,
+			request: index + 1,
+			bytes: Buffer.byteLength(request.raw, "utf8"),
+		});
+	}
 	return {
 		label,
 		runId,
@@ -345,7 +378,13 @@ function assertSucceeded(run, { allowFailure = false } = {}) {
 }
 
 /** Start pi in RPC mode and expose its JSONL stream plus captured provider requests. */
-function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], tools }) {
+function createRpcSession({
+	label,
+	plan = [{ type: "text", text: "STUB_OK" }],
+	tools,
+	provider = "stub",
+	model = "stub-model",
+}) {
 	runSequence += 1;
 	const runId = `r${String(runSequence).padStart(2, "0")}-${slug(label)}`;
 	writeModels(runId, stub.port);
@@ -362,9 +401,9 @@ function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], t
 		"--agent-dir",
 		AGENT,
 		"--provider",
-		"stub",
+		provider,
 		"--model",
-		"stub-model",
+		model,
 		...(tools ? ["--tools", tools] : []),
 	];
 
@@ -503,6 +542,14 @@ function createRpcSession({ label, plan = [{ type: "text", text: "STUB_OK" }], t
 			}
 			const exitCode = await proc.exited;
 			const stderr = await stderrPromise;
+			for (const [index, request] of run.requests.entries()) {
+				requestBytes.push({
+					scenario: currentScenario,
+					label,
+					request: index + 1,
+					bytes: Buffer.byteLength(request.raw, "utf8"),
+				});
+			}
 			return { exitCode, stderr };
 		},
 	};
@@ -520,9 +567,77 @@ function messageText(message) {
 }
 
 function requestSystem(request) {
-	const message = request.json.messages.find((entry) => entry.role === "system");
+	const body = request.json;
+	if (typeof body.instructions === "string" && body.instructions.length > 0) {
+		return body.instructions;
+	}
+	const items = Array.isArray(body.input) ? body.input : [];
+	const systemItems = items.filter(
+		(entry) => entry?.role === "system" || entry?.role === "developer",
+	);
+	if (systemItems.length > 0) {
+		return systemItems.map(messageText).join("\n");
+	}
+	const messages = Array.isArray(body.messages) ? body.messages : [];
+	const message = messages.find((entry) => entry.role === "system");
 	assert.ok(message, "request has no system message");
 	return messageText(message);
+}
+
+function normalizeRequestMessages(request) {
+	const body = request.json;
+	if (Array.isArray(body.input)) {
+		const normalized = [];
+		for (const item of body.input) {
+			if (!item || typeof item !== "object") continue;
+			if (
+				item.role === "system" ||
+				item.role === "developer" ||
+				item.role === "user" ||
+				item.role === "assistant"
+			) {
+				normalized.push({ role: item.role, kind: "message", text: messageText(item) });
+			} else if (item.type === "function_call") {
+				normalized.push({
+					role: "assistant",
+					kind: "toolCall",
+					name: item.name,
+					text: item.arguments ?? "",
+				});
+			} else if (
+				item.type === "function_call_output" ||
+				item.type === "custom_tool_call_output"
+			) {
+				normalized.push({
+					role: "tool",
+					kind: "toolResult",
+					text:
+						typeof item.output === "string"
+							? item.output
+							: messageText({ content: item.output }),
+				});
+			}
+		}
+		return normalized;
+	}
+	return (body.messages ?? []).map((entry) => ({
+		role: entry.role,
+		kind: entry.role === "tool" ? "toolResult" : "message",
+		text: messageText(entry),
+	}));
+}
+
+function updateEntries(request) {
+	return normalizeRequestMessages(request).filter((entry) =>
+		entry.text.includes("<system-availability-update>"),
+	);
+}
+
+function updateBlocks(request) {
+	const text = normalizeRequestMessages(request)
+		.map((entry) => entry.text)
+		.join("\n");
+	return text.match(/<system-availability-update>[\s\S]*?<\/system-availability-update>/g) ?? [];
 }
 
 function extractTagBlock(text, tag) {
@@ -536,7 +651,9 @@ function extractTagBlock(text, tag) {
 }
 
 function toolByName(request, name) {
-	return (request.json.tools ?? []).find((tool) => tool.function?.name === name);
+	return (request.json.tools ?? []).find(
+		(tool) => tool.function?.name === name || tool.name === name,
+	);
 }
 
 function entriesIn(block) {
@@ -570,10 +687,10 @@ function skillPath(name, file = "SKILL.md") {
 }
 
 function tailMessages(run, firstRequestIndex, secondRequestIndex) {
-	const before = run.requests[firstRequestIndex].json.messages.length;
-	return run.requests[secondRequestIndex].json.messages
+	const before = normalizeRequestMessages(run.requests[firstRequestIndex]).length;
+	return normalizeRequestMessages(run.requests[secondRequestIndex])
 		.slice(before)
-		.map(messageText)
+		.map((entry) => entry.text)
 		.join("\n");
 }
 
@@ -594,8 +711,11 @@ async function searchViaPlugin(query) {
 
 const scenarios = [];
 const probes = [];
+const requestBytes = [];
+let currentScenario = null;
 
 async function scenario(name, fn) {
+	currentScenario = name;
 	try {
 		await fn();
 		scenarios.push({ name, status: "pass" });
@@ -609,6 +729,8 @@ async function scenario(name, fn) {
 			stack: error instanceof Error ? error.stack : undefined,
 		});
 		console.log(`FAIL  ${name}\n      ${message.replace(/\n/g, "\n      ")}`);
+	} finally {
+		currentScenario = null;
 	}
 }
 
@@ -2074,12 +2196,369 @@ await probe(
 	{ strict: true },
 );
 
+
+await scenario("availability: model-gated roles and push output for both protocols", async () => {
+	const cases = [
+		{ label: "completions-compat", provider: "stub", model: "stub-model-compat", role: "system" },
+		{
+			label: "completions-compat-false",
+			provider: "stub",
+			model: "stub-model-compat-false",
+			role: "user",
+		},
+		{ label: "completions-no-compat", provider: "stub", model: "stub-model", role: "user" },
+		{
+			label: "responses-compat",
+			provider: "stub-responses",
+			model: "stub-responses-compat",
+			role: "system",
+		},
+		{
+			label: "responses-compat-false",
+			provider: "stub-responses",
+			model: "stub-responses-compat-false",
+			role: "user",
+		},
+		{
+			label: "responses-no-compat",
+			provider: "stub-responses",
+			model: "stub-responses-model",
+			role: "user",
+		},
+		{
+			label: "responses-reasoning",
+			provider: "stub-responses",
+			model: "stub-responses-reasoning",
+			role: "developer",
+		},
+	];
+	for (const testCase of cases) {
+		prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+		const run = await runPi({
+			label: `upd-role-${testCase.label}`,
+			prompt: "database migration",
+			provider: testCase.provider,
+			model: testCase.model,
+		});
+		assertSucceeded(run);
+		assert.equal(run.requests.length, 1, `${testCase.label} should make one request`);
+		const updates = updateEntries(run.requests[0]);
+		assert.equal(updates.length, 1, `${testCase.label} should push one update`);
+		assert.equal(updates[0].role, testCase.role, `${testCase.label} update role`);
+		assert.ok(updates[0].text.includes(skillByName("gamma").description));
+		const block = extractTagBlock(updates[0].text, "system-availability-update");
+		assert.ok(block, `${testCase.label} update block`);
+		assert.ok(block.includes("The following skills match the current message;"));
+		assert.equal(block.includes("skills_search tool"), false);
+	}
+});
+
+await scenario("availability: fullLimit overflow and zero shape entries", async () => {
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, updateFullSkillCount: 1 },
+		data: preseedStore(),
+	});
+	const overflow = await runPi({
+		label: "upd-overflow",
+		prompt: "helm rollout database migration",
+	});
+	assertSucceeded(overflow);
+	const overflowBlocks = updateBlocks(overflow.requests[0]);
+	assert.equal(overflowBlocks.length, 1);
+	const deltaEntry = entryNamed(overflowBlocks[0], "delta");
+	assert.ok(deltaEntry.includes(skillByName("delta").description));
+	const gammaEntry = entryNamed(overflowBlocks[0], "gamma");
+	assert.equal(gammaEntry.includes("<description>"), false);
+	assert.ok(overflowBlocks[0].includes("Some skills matching the current message are listed by name only"));
+
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, updateFullSkillCount: 0 },
+		data: preseedStore(),
+	});
+	const zero = await runPi({
+		label: "upd-zero",
+		prompt: "helm rollout database migration",
+	});
+	assertSucceeded(zero);
+	const zeroBlocks = updateBlocks(zero.requests[0]);
+	assert.equal(zeroBlocks.length, 1);
+	assert.equal(zeroBlocks[0].includes("<description>"), false);
+	assert.ok(zeroBlocks[0].includes("Some skills matching the current message are listed by name only"));
+	entryNamed(zeroBlocks[0], "delta");
+	entryNamed(zeroBlocks[0], "gamma");
+});
+
+await scenario("availability: /skill blocks skip pushes unless stale", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const livePrompt = `<skill name="gamma" location="${skillPath("gamma")}">
+Do the thing.
+</skill>
+
+database migration`;
+	const live = await runPi({ label: "upd-skill-live", prompt: livePrompt });
+	assertSucceeded(live);
+	assert.equal(updateEntries(live.requests[0]).length, 0);
+
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const stalePrompt = `<skill name="missing" location="${skillPath("missing")}">
+Do the thing.
+</skill>
+
+database migration`;
+	const stale = await runPi({ label: "upd-skill-stale", prompt: stalePrompt });
+	assertSucceeded(stale);
+	const updates = updateEntries(stale.requests[0]);
+	assert.equal(updates.length, 1);
+	assert.ok(updates[0].text.includes(skillByName("gamma").description));
+});
+
+await scenario("availability: no match, passthrough, forceSystemPrompt and no reader skip", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const noMatch = await runPi({ label: "upd-nomatch", prompt: "hello" });
+	assertSucceeded(noMatch);
+	assert.equal(updateEntries(noMatch.requests[0]).length, 0);
+
+	const passthroughData = preseedStore();
+	delete passthroughData.pins.gamma;
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: passthroughData });
+	const passthrough = await runPi({ label: "upd-passthrough", prompt: "database migration" });
+	assertSucceeded(passthrough);
+	assert.equal(updateEntries(passthrough.requests[0]).length, 0);
+	assert.equal(
+		extractTagBlock(requestSystem(passthrough.requests[0]), "pi_skills_deferred"),
+		undefined,
+	);
+
+	const helper = join(HELPER_DIR, "force-prompt.ts");
+	prepareCase({
+		plugin: true,
+		useSettingsPackage: false,
+		config: SEPARATE_CONFIG,
+		data: preseedStore(),
+	});
+	const forced = await runPi({
+		label: "upd-forced",
+		prompt: "database migration",
+		extraArgs: ["-e", helper, "-e", PLUGIN_ENTRY],
+	});
+	assertSucceeded(forced);
+	assert.equal(updateEntries(forced.requests[0]).length, 0);
+	assert.ok(requestSystem(forced.requests[0]).includes("FORCED_PROMPT_SENTINEL"));
+
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const noReader = await runPi({
+		label: "upd-noreader",
+		prompt: "database migration",
+		tools: "write",
+	});
+	assertSucceeded(noReader);
+	assert.equal(updateEntries(noReader.requests[0]).length, 0);
+});
+
+await scenario("availability: multi-turn dedupe and role stability for both protocols", async () => {
+	const cases = [
+		{ label: "completions-compat", provider: "stub", model: "stub-model-compat", role: "system" },
+		{
+			label: "responses-compat",
+			provider: "stub-responses",
+			model: "stub-responses-compat",
+			role: "system",
+		},
+		{
+			label: "responses-reasoning",
+			provider: "stub-responses",
+			model: "stub-responses-reasoning",
+			role: "developer",
+		},
+	];
+	for (const testCase of cases) {
+		prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+		const session = createRpcSession({
+			label: `upd-multiturn-${testCase.label}`,
+			provider: testCase.provider,
+			model: testCase.model,
+			plan: [
+				{ type: "text", text: "T1" },
+				{ type: "text", text: "T2" },
+			],
+		});
+		try {
+			await session.promptAndWait("database migration", "p1");
+			await session.promptAndWait("database migration", "p2");
+			const requests = session.requests();
+			assert.equal(requests.length, 2, `${testCase.label} should make two requests`);
+			const firstUpdates = updateEntries(requests[0]);
+			const secondUpdates = updateEntries(requests[1]);
+			assert.equal(firstUpdates.length, 1);
+			assert.equal(secondUpdates.length, 1);
+			assert.equal(firstUpdates[0].role, testCase.role);
+			assert.equal(secondUpdates[0].role, testCase.role);
+			assert.equal(firstUpdates[0].text, secondUpdates[0].text);
+			const firstNormalized = normalizeRequestMessages(requests[0]);
+			const secondNormalized = normalizeRequestMessages(requests[1]);
+			const firstIndex = firstNormalized.findIndex((entry) =>
+				entry.text.includes("<system-availability-update>"),
+			);
+			const secondIndex = secondNormalized.findIndex((entry) =>
+				entry.text.includes("<system-availability-update>"),
+			);
+			assert.equal(firstIndex, secondIndex, `${testCase.label} update index stays stable`);
+			assert.ok(firstUpdates[0].text.includes(skillByName("gamma").description));
+		} finally {
+			await session.close();
+		}
+	}
+});
+
+await scenario("availability: skills_search tool results dedupe later pushes", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const session = createRpcSession({
+		label: "upd-search-dedupe",
+		provider: "stub",
+		model: "stub-model-compat",
+		plan: [
+			{
+				type: "tool",
+				name: "skills_search",
+				args: { query: "database migration" },
+				id: "call_search_gamma",
+			},
+			{ type: "text", text: "SEARCH_DONE" },
+			{ type: "text", text: "TURN2_DONE" },
+		],
+	});
+	try {
+		await session.promptAndWait("please look around", "p1");
+		await session.promptAndWait("database migration", "p2");
+		const requests = session.requests();
+		assert.equal(requests.length, 3);
+		const latestNormalized = normalizeRequestMessages(requests[2]);
+		assert.ok(
+			latestNormalized.some(
+				(entry) => entry.kind === "toolResult" && entry.text.includes("gamma"),
+			),
+			"latest request should include the successful skills_search result",
+		);
+		assert.equal(updateBlocks(requests[2]).length, 0);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("availability: name-only entries dedupe and upgrade", async () => {
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, updateFullSkillCount: 1 },
+		data: preseedStore(),
+	});
+	const session = createRpcSession({
+		label: "upd-nameonly-upgrade",
+		provider: "stub",
+		model: "stub-model-compat",
+		plan: [
+			{ type: "text", text: "T1" },
+			{ type: "text", text: "T2" },
+		],
+	});
+	try {
+		await session.promptAndWait("helm rollout database migration", "p1");
+		await session.promptAndWait("database migration", "p2");
+		const requests = session.requests();
+		assert.equal(requests.length, 2);
+		const firstBlocks = updateBlocks(requests[0]);
+		assert.equal(firstBlocks.length, 1);
+		const firstBlock = firstBlocks[0];
+		assert.ok(entryNamed(firstBlock, "delta").includes(skillByName("delta").description));
+		assert.equal(entryNamed(firstBlock, "gamma").includes("<description>"), false);
+		const secondBlocks = updateBlocks(requests[1]);
+		assert.equal(secondBlocks.length, 2, "history keeps the old update and adds the upgraded one");
+		assert.equal(secondBlocks[0], firstBlock);
+		const upgraded = secondBlocks[1];
+		assert.ok(entryNamed(upgraded, "gamma").includes(skillByName("gamma").description));
+		assert.equal(upgraded.includes("<name>delta</name>"), false);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("availability: compaction drops old updates and allows resending", async () => {
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, updateFullSkillCount: 1 },
+		data: preseedStore(),
+		settingsExtra: {
+			compaction: { enabled: true, reserveTokens: 1, keepRecentTokens: 1 },
+		},
+	});
+	const session = createRpcSession({
+		label: "upd-compaction",
+		provider: "stub",
+		model: "stub-model-compat",
+		plan: [
+			{ type: "text", text: "TURN1_OK" },
+			{ type: "text", text: "TURN2_OK" },
+			{ type: "text", text: "COMPACTION_SUMMARY" },
+			{ type: "text", text: "COMPACTION_SUMMARY" },
+			{ type: "text", text: "POST_COMPACT_OK" },
+		],
+	});
+	try {
+		await session.promptAndWait("database migration", "p1");
+		const firstBlocks = updateBlocks(session.requests()[0]);
+		assert.equal(firstBlocks.length, 1);
+		assert.ok(entryNamed(firstBlocks[0], "gamma").includes(skillByName("gamma").description));
+
+		await session.promptAndWait("hello", "p2");
+		await session.compactAndWait("compact-1");
+		assert.ok(session.records.some((record) => record.type === "compaction_end"));
+		await session.promptAndWait("database migration", "p3");
+
+		const requests = session.requests();
+		const last = requests[requests.length - 1];
+		const lastBlocks = updateBlocks(last);
+		assert.equal(lastBlocks.length, 1, "after compaction only the new update remains");
+		assert.ok(entryNamed(lastBlocks[0], "gamma").includes(skillByName("gamma").description));
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("availability: responses protocol tool loop works", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const run = await runPi({
+		label: "upd-responses-tool-loop",
+		prompt: "find a deferred skill",
+		provider: "stub-responses",
+		model: "stub-responses-compat",
+		plan: [
+			{
+				type: "tool",
+				name: "skills_search",
+				args: { query: "database migration" },
+				id: "call_resp_search",
+			},
+			{ type: "text", text: "SEARCH_DONE" },
+		],
+	});
+	assertSucceeded(run);
+	assert.equal(run.requests.length, 2);
+	assert.ok(toolByName(run.requests[0], "skills_search"));
+	const second = normalizeRequestMessages(run.requests[1]);
+	assert.ok(second.some((entry) => entry.kind === "toolResult" && entry.text.includes("gamma")));
+	assert.ok(
+		second.some((entry) => entry.kind === "toolCall" && entry.name === "skills_search"),
+	);
+});
+
 stub.stop();
 
 const failures = scenarios.filter((entry) => entry.status === "fail");
 const strictProbeDeviations = probes.filter(
 	(entry) => entry.status === "deviation" && entry.strict,
 );
+const maxRequestBytes = requestBytes.reduce((max, entry) => Math.max(max, entry.bytes), 0);
 const report = {
 	ok: failures.length === 0 && strictProbeDeviations.length === 0,
 	piVersion,
@@ -2088,6 +2567,8 @@ const report = {
 	captureDir: CAPTURE_DIR,
 	scenarios,
 	probes,
+	requestBytes,
+	maxRequestBytes,
 };
 writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2), "utf8");
 

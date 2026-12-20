@@ -62,6 +62,16 @@ describe("resolveConfig", () => {
 		expect(resolveConfig({ defaultSkillCount: 2.7 }).defaultSkillCount).toBe(2);
 	});
 
+	it("defaults updateFullSkillCount to 3 and normalizes invalid values", () => {
+		expect(DEFAULT_CONFIG.updateFullSkillCount).toBe(3);
+		expect(resolveConfig({}).updateFullSkillCount).toBe(3);
+		expect(resolveConfig({ updateFullSkillCount: -4 }).updateFullSkillCount).toBe(0);
+		expect(resolveConfig({ updateFullSkillCount: 2.7 }).updateFullSkillCount).toBe(2);
+		expect(resolveConfig({ updateFullSkillCount: "3" }).updateFullSkillCount).toBe(3);
+		expect(resolveConfig({ updateFullSkillCount: Number.NaN }).updateFullSkillCount).toBe(3);
+		expect(resolveConfig({ updateFullSkillCount: Number.POSITIVE_INFINITY }).updateFullSkillCount).toBe(3);
+	});
+
 	it("clamps thresholds into [0, 1]", () => {
 		expect(resolveConfig({ triggerThreshold: -1 }).triggerThreshold).toBe(0);
 		expect(resolveConfig({ triggerThreshold: 5 }).triggerThreshold).toBe(1);

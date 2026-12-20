@@ -4,12 +4,18 @@ import { join } from "node:path";
 /**
  * Recording reverse proxy for an opt-in real-provider smoke test.
  *
- * pi talks to this local OpenAI-compatible endpoint with a placeholder key.
- * The proxy reads the real key from a Podman secret mount and adds it to the
- * upstream Authorization header. Request bodies are captured byte-for-byte;
- * headers and the key are never written to disk or printed.
+ * pi talks to this local provider endpoint with a placeholder key. The proxy
+ * reads the real key from a Podman secret mount and injects it into either the
+ * upstream Authorization header (bearer) or x-api-key header (Anthropic).
+ * Inbound auth headers are stripped first. Request bodies are captured
+ * byte-for-byte; headers and the key are never written to disk or printed.
  */
-export function startRecordingProxy({ upstreamBaseUrl, secretPath, captureDir }) {
+export function startRecordingProxy({
+	upstreamBaseUrl,
+	secretPath,
+	captureDir,
+	authMode = "bearer",
+}) {
 	mkdirSync(captureDir, { recursive: true });
 
 	function readSecret() {
@@ -64,7 +70,11 @@ export function startRecordingProxy({ upstreamBaseUrl, secretPath, captureDir })
 				}
 				headers.set(name, value);
 			}
-			headers.set("authorization", `Bearer ${apiKey}`);
+			if (authMode === "x-api-key") {
+				headers.set("x-api-key", apiKey);
+			} else {
+				headers.set("authorization", `Bearer ${apiKey}`);
+			}
 			headers.set("accept", "text/event-stream");
 			headers.set("content-type", "application/json");
 

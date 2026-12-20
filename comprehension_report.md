@@ -1,0 +1,45 @@
+# Goldfish Comprehension Report — Stage 6
+
+**Target:** `/home/brra1n0/myProject/pi-deferred-skills/pi-skills-defer-availability-update.md`
+
+**Range:** lines 1-442 (`FeatureRange 1-276` + `DetailedRange 277-442`)
+
+## Paraphrase
+
+**What this proposes**
+
+This design revives automatic `<system-availability-update>` injection for the pi-skills-defer plugin while keeping the `skills_search` tool. Before each user or custom message reaches the model, the plugin searches the deferred-skills index once; up to `updateFullSkillCount` (default 3) matching skills are injected as full descriptions and the remaining threshold-passing hits as name-only entries in a `custom`-role message that pi converts to user text at request time. To avoid repetition, each turn rebuilds the sent-full and sent-name-only sets from `buildSessionProjection()` (including the plugin's own update metadata and successful `skills_search` tool results), respecting compaction and `context_edit` deletions/replacements. The change is organized around a new pure module `src/update.ts` plus event wiring in `src/index.ts`, a shared skill-entry renderer, a new config field, and corresponding tests, documentation, and changelog updates; upgrading updates to the `system` role via `context_with_system` is explicitly deferred.
+
+**How the existing system works, per this document**
+
+Existing pi-skills-defer shows deferred skills in the system prompt by name and location only, without descriptions, and relies on the model actively calling `skills_search` to see descriptions. A prior decision C3 rejected automatic availability notifications because of context growth, inability to retract notifications, unverified multi-extension message merging, and accumulated search false positives; this document says pi 1.9.1 source verification resolves or accepts all except context growth. Existing invariants include epoch-bound tier recalculation, section ownership and takeover/separate section rendering, concurrent persistence and lock ownership, usage-statistics path normalization, fail-soft behavior, readiness/passthrough handling, stderr diagnostics, and the `/skills` command/UI. The existing code is split across search scoring (`search.ts`), tier classification (`catalog.ts`), section decisions (`apply.ts`), rendering (`render.ts`, `takeover.ts`), configuration/types, and event orchestration (`index.ts`), with pi supplying session projection and message conversion.
+
+## Findings
+
+### 1. `renderAvailabilityUpdate` 格式示例不完整且 `<notice>` 结构不清 - Severity: Major
+- **Affected Scope:** `renderAvailabilityUpdate` format specification, lines 136-157, especially the sample at lines 138-151 and notice rules at lines 154-156.
+- **Discrepancy Description & Rationale:** The sample opens `<notice>` between `<system-availability-update>` and the first `<skill>` but never closes it, and shows no notice sentence text. The following bullets say `<notice>` mirrors one of two notice sentences using a `<LOAD_HINT>` substitution, but it is unclear whether `<notice>` is a literal XML element that wraps only the notice text or whether it also wraps the skill list, where the notice text belongs, and what the three `read`/`bash`/`indirect` `LOAD_HINT` variants actually are. Because the document specifies exact output and tests will lock exact text, a fresh reader cannot derive the rendered payload from this document alone. Provide a complete rendered example with all closing tags and literal notice text for each reader variant.
+
+### 2. pi 宿主 API 与源码版本断言缺少定义或链接 - Severity: Major
+- **Affected Scope:** pi host APIs and source-version claims throughout, including lines 18, 40-44, 78-106, 121-124, 165-176, 230-243, 289-291, 358-371, and 439.
+- **Discrepancy Description & Rationale:** The document depends on many pi-specific terms and contracts that are neither defined inline nor linked to pi documentation/source: `before_agent_start`, `messageType`, `event.prompt`, `event.message`, `customType`, `custom_message`, `convertToLlm()`, `buildSessionProjection()`, `ProjectedSessionEntry` (`sourceEntry`/`messages`), `firstKeptEntryId`, `context_edit` (`replacement`, `targetId`), `context_with_system`, `forceSystemPrompt`, `options.skills`, `systemPromptOptions.sections`, `supportsMidConvoSystemMessages`, `collapseSystemMessages()`, `SessionManager.inMemory()`, `ExtensionRunner`, and `pi.sendMessage`. Claims are attributed to "pi 1.9.1 / 1.10.0 源码" without file paths, commits, or links, and Open Question 1 says 1.9.0 remains unverified. A naive reader cannot validate the central assumptions about message ordering, persistence, conversion, projection, or provider consistency; add source/documentation links and a concise event/message schema summary.
+
+### 3. `collectSentSkills` 的条目字段归属未定义 - Severity: Major
+- **Affected Scope:** `collectSentSkills` rules 1-4, lines 119-124; proposed types at line 289; test expectations at line 298.
+- **Discrepancy Description & Rationale:** The rules do not make the `ProjectedSessionEntry` shape concrete enough to implement. Rule 2 selects `sourceEntry.type === "custom_message"` and `customType` but then reads `details.full` without saying whether `details` is on `sourceEntry`, `sourceEntry.message`, or an element of `messages`. Rule 3 selects `sourceEntry.type === "message"` and `message.role === "toolResult"` and then mentions `toolName`, `isError`, and `message.details.hits` without defining which object owns each field. Rule 1 says to skip entries with `messages.length === 0`, which suggests `messages` is central, yet the remaining rules mostly reference `sourceEntry`/`message` fields. Line 123 also introduces `noHits` without saying what it is or where it lives. Because these six rules are the sole specification for dedupe reconstruction, a wrong field-nesting guess would silently produce empty sets and repeated pushes. Include a concrete entry example or exact type definition showing all field locations.
+
+### 4. 项目生命周期与架构术语缺少定义 - Severity: Major
+- **Affected Scope:** project lifecycle and architecture terms at lines 40-46, 61, 76, 81, 154-165, 189-194, 203, and 266.
+- **Discrepancy Description & Rationale:** Several project-specific concepts that control whether the push runs or how output is rendered are used without definition: `epoch`, "就绪" (readiness), `passthrough`, `takeover` and `separate` modes, `section`, `pin` semantics, `reader` variants (`read`/`bash`/`indirect`), `FileReadTool`, the distinction between `/skill:` expansion blocks and the `/skills` command, and `usage` statistics normalization. Only the predecessor-style link at line 6 is supplied; these terms are not defined inline or linked to anchors. A fresh reader cannot tell what triggers an epoch, what the readiness/passthrough guard means, how takeover/separate modes are selected, what `indirect` means, or why it changes the notice wording. Since these terms appear directly in skip conditions and rendering rules, the reader cannot evaluate the design's behavior.
+
+### 5. 搜索与打分术语未给出类型或链接 - Severity: Nit
+- **Affected Scope:** search and scoring terms at lines 43, 92, 123, 130, 167, and 290.
+- **Discrepancy Description & Rationale:** `L1`/`L2`, `triggerThreshold`, `searchSkills()`, `SearchHit`, `ensureSearchIndex()`, `index.entries.size`, `maxSearchResults`, and `parseSkillBlock()` are referenced without type definitions, defaults/units, or links to the existing source. The prose partly explains the L1/L2 effect, but the labels and threshold semantics remain unspecified. In particular, "`noHits` 的空数组无影响" (line 123) is unintelligible without knowing whether `noHits` is a field, a result flag, or a typo for `hits`. Link each to the existing definitions or summarize their shapes and behavior.
+
+### 6. 畸形 `details` 的处理粒度不明确 - Severity: Nit
+- **Affected Scope:** malformed `details` handling in `collectSentSkills`, lines 122 and 298.
+- **Discrepancy Description & Rationale:** The rule says "`details` 缺失或形状不符时忽略对应字段", while the test bullet says "`details` 缺失/非数组/含非字符串时忽略". It is unclear whether an array containing both valid names and a non-string element causes the entire field to be ignored or only the non-string element to be skipped, and whether `full` and `nameOnly` are validated independently. Clarify per-field versus per-element behavior so implementation and tests cannot diverge silently.
+
+### 7. 前驱设计交叉引用缺少锚点 - Severity: Nit
+- **Affected Scope:** predecessor-design cross-references at lines 6, 154, 183, and 411-418.
+- **Discrepancy Description & Rationale:** References such as `C3`, "既有设计 decision #44", "§4.7", and "§0/§2/§4.3/§4.7/§5/§6/§8/§8.1/§9/§10/§11" rely on the linked predecessor document without anchors, and line 183 says "设计文档 §4.7" without identifying which document or section title; this document itself has no numbered §4.7. Although C3 and decision #44's immediate effects are explained nearby, a fresh reader must guess and search the predecessor to resolve the remaining references. Include the target filename and heading/anchor for each reference.
