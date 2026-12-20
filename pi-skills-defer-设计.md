@@ -1,6 +1,6 @@
 # pi-skills-defer：Pi 延迟技能插件设计
 
-状态：v2 已实现，并已落地 `/skills` 交互回环、三类 pin（`default`/`auto`/`deferred`）、`newSkillDefaultPin`、首次使用引导与未就绪 passthrough、按 pin 过滤与按名称/描述搜索（见 §10 第九轮）；2026-12-20 已按 `pi-skills-defer-availability-update.md` 落地自动 `<system-availability-update>` 推送、完整描述/name-only 去重、`updateFullSkillCount` 与请求期 system 角色映射（见 §4.8 与 §10 第十轮）。截至 2026-12-20：仓库 vitest **390/390** 通过（17 个测试文件，含 `test/packaging.test.ts`），`tsc --noEmit` 退出码 0；干净容器行为测试在 pi 1.10.0 上 **38/38 核心场景 + 3/3 strict probes** 通过（`report.json` `ok: true`）；Anthropic 本地 stub 实验 `ok: true`、`suggestion: "add-whitelist"`（生产白名单仍保持初始两项，按设计在后续变更中处理，见 §10 第十轮）。真实 provider 冒烟与 Goal 8 observation、Anthropic live opt-in 本次未运行（条件 opt-in，标注 `not run (opt-in)`）。尚未完成：npm 发布、`/reload` 人工验证、takeover 失配的真实 CLI 运行时验证、1.9.1/1.10.0 双版本矩阵（见 §9）
+状态：v2 已实现，并已落地 `/skills` 交互回环、三类 pin（`default`/`auto`/`deferred`）、`newSkillDefaultPin`、首次使用引导与未就绪 passthrough、按 pin 过滤与按名称/描述搜索（见 §10 第九轮）；2026-12-20 已落地自动 `<system-availability-update>` 推送、完整描述/name-only 去重、`updateFullSkillCount` 与请求期 system 角色映射（见 §4.8 与 §10 第十轮）。截至 2026-12-20：仓库 vitest **390/390** 通过（17 个测试文件，含 `test/packaging.test.ts`），`tsc --noEmit` 退出码 0；干净容器行为测试在 pi 1.10.0 上 **38/38 核心场景 + 3/3 strict probes** 通过（`report.json` `ok: true`）；Anthropic 本地 stub 实验 `ok: true`、`suggestion: "add-whitelist"`（生产白名单仍保持初始两项，按设计在后续变更中处理，见 §10 第十轮）。真实 provider 冒烟与 Goal 8 observation、Anthropic live opt-in 本次未运行（条件 opt-in，标注 `not run (opt-in)`）。尚未完成：npm 发布、`/reload` 人工验证、takeover 失配的真实 CLI 运行时验证、1.9.1/1.10.0 双版本矩阵（见 §9）
 对标：`MiniMax-AI/minimax-code` 的技能目录机制 + `earendil-works/pi` 扩展 API
 分发形态：npm Pi package（`pi.extensions` 清单，jiti 直接加载 TypeScript，无需构建）
 目标宿主：pi `>=1.9.0 <2`（本设计在 pi **1.9.1** 上逐条核验）
@@ -15,7 +15,7 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 |---|---|---|
 | C1 | 「接管渲染」不再是唯一方案：**默认改为 `separate`（独立 section）**，`takeover` 降级为可选兼容模式 | takeover 必须解析并改写 pi 自己的提示词文本（锚点 `<available_skills>`），锚点漂移即静默丢失技能；separate 让 pi 继续拥有原生块的顺序、转义、工具相关引导语与"无读取工具则不渲染"语义 |
 | C2 | 明确 v1 的 `takeover` 描述有误：separate **仍然需要**改写 `systemPromptOptions.skills`（过滤为 default 子集），否则 pi 原生块仍含全部描述 | v1 原文称 separate "零接管风险"，不准确 |
-| C3（已回退） | 原决定取消「自动 availability-update 通知」机制，改为注册稳定的 **`skills_search` 工具**；后续 availability-update 修订回退 C3：**自动 `<system-availability-update>` 推送 + `skills_search` 并存**，用触发阈值、完整描述名额与完整描述/name-only 去重控制增长 | 原通知方案的四点顾虑中，撤回并无必要（推送留在历史中不撤回），多扩展 message 合并已在 pi 1.9.1 源码核验，误召回由阈值与去重控制；上下文增长由 `updateFullSkillCount` + 去重 + 压缩后重建控制。详细设计与验证见 `pi-skills-defer-availability-update.md`、§4.8 与 §10 第十轮 |
+| C3（已回退） | 原决定取消「自动 availability-update 通知」机制，改为注册稳定的 **`skills_search` 工具**；后续 availability-update 修订回退 C3：**自动 `<system-availability-update>` 推送 + `skills_search` 并存**，用触发阈值、完整描述名额与完整描述/name-only 去重控制增长 | 原通知方案的四点顾虑中，撤回并无必要（推送留在历史中不撤回），多扩展 message 合并已在 pi 1.9.1 源码核验，误召回由阈值与去重控制；上下文增长由 `updateFullSkillCount` + 去重 + 压缩后重建控制。详细设计与验证见 §4.8、§6、§8.1 与 §10 第十轮 |
 | C4 | 档位冻结粒度从「整个会话」改为 **cache epoch**（会话起点 / 压缩完成 / 显式 pin / 技能集结构性变更） | 会话可跨越压缩、模型切换、工具装载变化；会话级冻结会长期保留过期路径 |
 | C5 | **删除负反馈降权** | "发了通知没被读"绝大多数情况说明该技能本来就不需要，不是推荐错误；且技能可经 `bash`、被覆盖的工具等旁路加载，判定不可靠 |
 | C6 | 新增「先写测试」契约测试清单（§8），区分**自证式测试**（自己调用的 helper 与自己比较，无效）与**对照式测试**（与未修改的 pi 真实提示词比对） | v1 计划中的"逐字节复刻 pi 渲染"的快照测试若与自身 helper 比较则同义反复 |
@@ -108,9 +108,15 @@ v1 的核心判断（pi 的 section diff 提供缓存友好原语、default/defe
 - 不做技能-工具门控（pi 没有技能绑定工具的概念）。
 - 不实现 mcode 式 token 预算降级（`renderMode` 只做两档切分；预算模式列为后续议题）。
 - 不实现已推送描述的撤回、过期（TTL）或「新通知取代旧通知」语义；推送内容随对话历史累积。
+- 不依赖 pi 原生的 `<system-availability-update>` 机制（pi 1.9.0/1.9.1/1.10.0 均无此机制），不通过 `systemPromptOptions.sections` 生成中段 system 更新来投递推送（默认不支持中段 system 的模型会把它折叠进首条 system prompt 并引入包装文案，破坏前缀缓存与去重）。
 - 不设 name-only 条目总数上限，也不实现基于 `ctx.model.contextWindow` 的 token 预算截断；不提供独立于 `enabled` 的 availability-update 开关（`updateFullSkillCount: 0` 仍发送 name-only）。
 - 不做负反馈降权（见 C5）。
-- 不把请求期 system 角色映射扩展到未通过出站 payload 与跨轮缓存实验的 API（`anthropic-messages` 见 §4.8 与 §10 第十轮）。
+- 不把请求期 system 角色映射扩展到未通过出站 payload 与跨轮缓存实验的 API（`anthropic-messages` 的本地 stub 实验已完成但本次仍不加入生产白名单，见 §4.8 与 §10 第十轮）。
+- 不改变 `searchSkills()` 的打分公式、L1 豁免规则或 `triggerThreshold` 默认值，也不为推送新增独立阈值配置。
+- 不把去重集合持久化到 `data.json`，不按 session id 维护跨进程状态。
+- 不抑制模型主动重复调用 `skills_search` 时返回的完整描述，也不改变 `skills_search` 的工具返回契约；工具结果仍计入后续自动推送去重。
+- 不改变 default/deferred 分类规则、pin 语义、`/skills` 命令与 TUI/RPC 交互行为；不构建通用的多扩展消息合并机制，推送只使用本扩展自己的 `customType`。
+- 不响应 `messageType === "custom"` 的消息触发推送（包括本扩展自己的 `customType` 与其它扩展的 `sendMessage` 消息）；custom 消息只在请求期按模型能力映射历史自有更新消息。
 - 不改 pi 本体；全部能力以扩展实现。若未来 pi 原生支持两档目录，接管逻辑应能一键退役（配置开关）。
 
 ---
@@ -423,7 +429,16 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 
 ### 4.8 自动 availability-update 与请求期 system 角色映射
 
-完整细节见 `pi-skills-defer-availability-update.md`；本节是权威设计摘要。
+本节是自动 availability-update 与请求期 system 角色映射的权威设计（实现位于 `src/update.ts`、`src/render.ts` 与 `src/index.ts`）。
+
+**模块与接口**：纯逻辑集中在 `src/update.ts`（零 I/O、不持有会话状态、不导入 pi 运行时或类型）：
+- 常量：`AVAILABILITY_UPDATE_TYPE = "pi-skills-defer-availability"`；`AVAILABILITY_SYSTEM_UPGRADE_APIS: ReadonlySet<string> = {"openai-completions", "openai-responses"}`。
+- `collectSentSkills(projectedEntries)`：入参 `readonly ProjectedEntryLike[]`（最小结构 `{ messages: readonly unknown[]; sourceEntry: { type; ... } }`，不依赖 pi 运行期类），返回 `{ full: Set<string>; nameOnly: Set<string> }`；规则见下文。
+- `selectAvailabilityUpdate(hits, sentFull, sentNameOnly, fullLimit)`：返回 `{ full: SearchHit[]; nameOnly: SearchHit[] }`；规则见下文。
+- `upgradeAvailabilityMessages(messages, eligible)`：返回 `(T | AvailabilitySystemMessage)[] | undefined`；`AvailabilityMessageLike` 为 `{ role; customType?; content?; timestamp }`，`AvailabilitySystemMessage` 为 `{ role: "system"; content: string; timestamp: number }`。
+- `supportsSystemUpgrade(model)`：结构检查，缺失字段返回 `false`。
+
+渲染在 `src/render.ts`：`renderSkillEntry(entry, includeDescription)` 生成共享 `<skill>` 条目；`renderAvailabilityUpdate(full, nameOnly, reader)` 生成推送消息；内部 `skillsSearchHint(reader)` 返回 `Use the skills_search tool to see what a skill does, then ${LOAD_HINT[reader]}.`，由 `buildNotice()` 与推送共用；`LOAD_HINT` 保持模块私有。`renderDeferredSection` 与 `takeover.ts` 均改用 `renderSkillEntry`（`takeover.ts` 保留的私有 `renderNameOnlyEntry` 只是委托它的薄包装，不再复制模板，`escapeXml` import 已移除），输出与既有实现逐字节一致。
 
 **触发与跳过**：只在 `before_agent_start` 且 `event.messageType === "user"` 时评估一次。`messageType === "custom"`（包括扩展 `sendMessage` 消息）不触发；`config.enabled` 为假、passthrough、`options.forceSystemPrompt !== undefined`、无读取工具（`reader === undefined`）、查询去空白后为空都跳过。`parseSkillBlock(event.prompt)` 解析出块且块名存在于当前技能目录时**整轮跳过**（不剥离块后残余文本，也不把技能正文当查询）；陈旧或畸形块名不跳过。takeover 与 separate 模式都推送，使用同一个 `reader`。
 
@@ -432,17 +447,24 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 **去重重建**：每轮从 `ctx.sessionManager.buildSessionProjection().entries` 调用 `collectSentSkills` 重建 `{ full, nameOnly }`：
 - 跳过 `messages.length === 0` 的投影条目（`context_edit` 删除目标或 state-only 条目）。
 - 自有 `customType === "pi-skills-defer-availability"` 的 `custom_message`：`details.full` 与 `details.nameOnly` 各自必须是字符串数组；字段缺失/非数组/含非字符串只忽略该字段。
-- `sourceEntry.type === "message"`、`message.role === "toolResult"`、`toolName === "skills_search"`、`isError !== true`：`details.hits` 数组中对象的字符串 `name` 加入 `full`；畸形数据静默忽略。不并入 default 技能名。
-- `context_edit` 的 `replacement === null` 由投影变为空 `messages` 自动跳过；非空 replacement 保留原 `sourceEntry.details`，仍按原元数据计为已发送（**仅依据 `details`，不重新解析替换后文本**；保守取舍）。多个编辑同一目标时由 pi 的最新编辑语义处理。
-- 压缩保留区内的条目继续计数；被压缩掉的条目不再计数。`/reload`、resume、fork 仅由当前会话投影决定，不依赖内存或持久化去重状态。
+- `sourceEntry.type === "message"`、`message.role === "toolResult"`、`toolName === "skills_search"`、`isError !== true`：仅当 `message.details` 为对象且 `details.hits` 为数组时遍历 `hits`，每个元素仅当为对象且 `name` 为字符串时加入 `full`；`isError` 缺失视为成功（会话文件解析不做校验）；`details`/`hits`/元素畸形或字段类型不符一律忽略且不抛错，空 `hits` 无影响。不并入 default 技能名（搜索索引只含 deferred 技能，`hits` 不可能包含 default）。
+- `context_edit` 的 `replacement === null` 由投影变为空 `messages` 自动跳过；非空 replacement 保留原 `sourceEntry.details`，仍按原元数据计为已发送（**仅依据 `details`，不重新解析替换后文本**；保守取舍）。多个编辑同一目标时由 pi 的最新编辑语义处理（不手写 `targetId` 集合）。
+- 压缩保留区内的条目继续计数；被压缩掉的条目不再计数。`/reload`、resume、fork 仅由当前会话投影决定，不依赖内存或持久化去重状态；`collectSentSkills` 不读取或修改任何内存 dedupe 状态，也不写盘。
 
 **名额与 name-only**：`selectAvailabilityUpdate(hits, sentFull, sentNameOnly, updateFullSkillCount)` 先排除 `sentFull`，再按 `hits` 顺序前 `fullLimit` 个进入 `full`（`fullLimit <= 0` 按 0）；其余仅不在 `sentNameOnly` 中的进入 `nameOnly`，不设总数上限。已列 name-only 的技能在后续轮次进入完整名额时升级为完整描述；升级后不再出现。`full` 与 `nameOnly` 都为空时不生成消息。
 
-**消息与渲染**：`before_agent_start` 返回 `{ message: { customType: "pi-skills-defer-availability", content, display: false, details: { full: [names], nameOnly: [names] } } }`。`content` 由 `renderAvailabilityUpdate(full, nameOnly, reader)` 生成：`<system-availability-update>` 内首行裸文本 notice（两变体见 §4.2），完整条目在前、name-only 在后，条目复用共享 `renderSkillEntry`（与 pi `<available_skills>` 缩进/标签一致，转义 XML，不截断 description）；name-only 条目省略 `<description>`。`renderDeferredSection` 与 `takeover.ts` 也改用 `renderSkillEntry`，输出逐字节不变；`LOAD_HINT` 保持私有。
+**消息与渲染**：`before_agent_start` 返回 `{ message: { customType: "pi-skills-defer-availability", content, display: false, details: { full: [names], nameOnly: [names] } } }`。`content` 由 `renderAvailabilityUpdate(full, nameOnly, reader)` 生成：`<system-availability-update>` 内首行裸文本 notice（两变体见 §4.2），完整条目在前、name-only 在后（各组保持 `hits` 顺序），条目复用共享 `renderSkillEntry`（与 pi `<available_skills>` 缩进/标签一致，所有 name/description/location 经 `escapeXml` 转义，不截断 description）；name-only 条目省略 `<description>`。`updateFullSkillCount: 0` 时全为 name-only，仍用含 name-only 的 notice 变体；调用方仅在 `full.length + nameOnly.length > 0` 时调用渲染器，无 reader 不生成消息。`renderDeferredSection` 与 `takeover.ts` 也改用 `renderSkillEntry`，输出逐字节不变；`LOAD_HINT` 保持私有。
 
-**请求期 system 角色映射**：`context_with_system` 仅在 `config.enabled` 时注册。`supportsSystemUpgrade(ctx.model)` 要求 `model` 为对象、`compat.supportsMidConvoSystemMessages === true`、`api` 为字符串且属于初始白名单 `AVAILABILITY_SYSTEM_UPGRADE_APIS = {"openai-completions", "openai-responses"}`。eligible 时 `upgradeAvailabilityMessages(event.messages, true)` 仅把 `role === "custom"`、`customType === "pi-skills-defer-availability"`、`content` 为字符串的消息按原索引替换为 `{ role: "system", content, timestamp }`；其它消息对象原样保留，首条 system 永不改动；无匹配或不合条件返回 `undefined`。映射发生在 `convertToLlm()` 与 provider 适配前，不触碰 section 与 epoch。**passthrough 下仍映射历史自有消息**（§4.1 例外）。`anthropic-messages` 实验见 §10 第十轮；生产白名单保持不变直到后续变更。
+**请求期 system 角色映射**：`context_with_system` 仅在 `config.enabled` 时注册。`supportsSystemUpgrade(ctx.model)` 要求 `model !== undefined && model !== null && typeof model === "object"`、`compat?.supportsMidConvoSystemMessages === true`、`api` 为字符串且属于初始白名单 `AVAILABILITY_SYSTEM_UPGRADE_APIS = {"openai-completions", "openai-responses"}`（缺失字段返回 `false`）。eligible 时 `upgradeAvailabilityMessages(event.messages, true)` 仅把 `role === "custom"`、`customType === "pi-skills-defer-availability"`、`content` 为字符串的消息按原索引替换为 `{ role: "system", content, timestamp }`；其它 `customType` 及 system/user/assistant/toolResult 原样传递，首条 system 永不改动；无匹配或不合条件返回 `undefined`，匹配时返回新数组（重复调用幂等）。映射发生在 `convertToLlm()` 与 provider 适配前，不触碰 section 与 epoch；handler 不读写 store、不改 sections、不依赖 passthrough/epoch，模型切换时按新模型重新判断（§6.15）。**passthrough 下仍映射历史自有消息**（§4.1 例外）。`anthropic-messages` 实验见 §10 第十轮；生产白名单保持不变直到后续变更。
 
 **fail-soft**：只把新增推送评估与消息构造包在 `try/catch` 中；异常时本轮不推送，不影响已完成的 `applyCatalog` 与 options 写回。诊断保留 `warnOnce(message)` 不变，新增 `warnOnceByKey(key, message)` 复用同一 `warned` 集合、统一加 `[pi-skills-defer] ` 前缀；固定键 `"availability-update-failed"`，`session_start` 只删除该键。
+
+**边界与决策记录**：
+- `skills_search` 返回的描述超过 1024 字符时仍按完整描述计入 `sentFull`（截断只影响工具文本，不影响去重计数）；description 不截断（pi 加载时对超过 1024 字符只打 warning，1024 不是运行时硬上界，§6.16）。
+- name-only 不设总数上限，按名称去重；进入完整名额后升级为完整描述；已发送集合每轮从会话投影重建。
+- 显式重复调用 `skills_search` 可再次返回完整描述（工具契约不变），其结果计入后续自动推送去重。
+- 无匹配、全部已发送/已列出、空白查询或无 reader 时不返回 message、不写会话条目。
+- 冷启动：`ensureSearchIndex()` 按 epoch 缓存，每个 epoch 首次推送评估同步读取全部 deferred 技能的 `SKILL.md` 解析 triggers（单文件读取/解析异常降级 `triggers = []`，当前 `src/index.ts:227-231`；整体推送另包 `try/catch`）；measurement 见 §8.1 与 §10 第十轮。
 
 ---
 
@@ -473,12 +495,17 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 8. **name 碰撞**：pi 加载时已去重（先到先得 + 诊断），插件直接用权威列表。
 9. **无读取工具**：`read`/`bash` 都不在激活工具里时，pi 不渲染技能块，本插件也不写 deferred 块。
 10. **BM25 误召回**：false positive 只浪费一次自动推送的上下文（完整描述至多一次；name-only 按名去重）；false negative 才是真问题 → 缓解手段：名称始终可见（模型可凭直觉点名）、`/skills show <name>` 逃生口、阈值偏保守 + L1 触发词兜底。
-11. **Provider 中段 system 兼容与 API 白名单**：`convertToLlm()` 把 `custom` 转成 `user` 文本，已在 pi 1.9.0/1.9.1/1.10.0 核验；相邻同角色 `user` 的适配器行为未全部验证。`context_with_system` 映射只对 `supportsMidConvoSystemMessages === true` 且 API 在白名单（初始 `openai-completions`、`openai-responses`）的模型开启；未验证协议保持 `custom → user`。本地 stub 覆盖双协议角色（system/developer/user）、跨轮稳定与工具循环；`anthropic-messages` 独立实验见 §10 第十轮。
+11. **Provider 中段 system 兼容与 API 白名单**：`convertToLlm()` 把 `custom` 转成 `user` 文本，已在 pi 1.9.0/1.9.1/1.10.0 核验；相邻同角色 `user` 的适配器行为未在全部 provider 上验证。`context_with_system` 映射只对 `supportsMidConvoSystemMessages === true` 且 API 在白名单（初始 `openai-completions`、`openai-responses`）的模型开启；未验证协议保持 `custom → user`。本地 stub 覆盖双协议角色（system/developer/user）、跨轮稳定与工具循环；`anthropic-messages` 本地 stub 实验建议 `add-whitelist`，但生产白名单本次不加入（§10 第十轮）。Provider Matrix 中其他适配器的相邻同角色 `user` 消息行为仍未全部验证（Open Question 2）；若某适配器合并或重排相邻消息，记录实际影响并评估将该 API 移出白名单。
 12. **`context_edit` 替换语义**：非空 replacement 按原 `sourceEntry` 元数据计为已发送；若替换缩短或改写描述，模型可能不再看到完整描述，但本段未压缩上下文中不会再次自动推送；压缩或删除投影条目后可重新推送。这是避免重复推送的保守取舍。
 13. **每轮投影扫描与冷启动索引扫描**：每次 user 轮次调用 `buildSessionProjection()`（开销与当前会话条目数线性）；每个 epoch 首次推送评估同步读取全部 deferred 技能的 `SKILL.md` 解析 triggers（单文件失败降级 `triggers = []`，不阻断会话）。measurement 记录于 §10 第十轮，不设机器相关硬阈值。
 14. **推送失败隔离**：推送评估异常被 `try/catch` 捕获，本轮不推送且不影响已完成的 `applyCatalog`；诊断通过 `warnOnceByKey("availability-update-failed", ...)` 每会话最多一次，`session_start` 只清除该键。
 15. **passthrough 与请求期映射**：passthrough 跳过新推送与 section/skills 修改，但 `context_with_system` 仍映射历史自有 `custom_message`；同模型下历史 role/字节稳定。会话中途切换模型时按新模型重新判断，历史 role 可能变化，这是模型切换边界的已知行为。
 16. **上下文增长与最坏情况**：单条 name-only 消息最多列出全部达到阈值且未列过的 deferred 技能（不设总数上限）；完整描述按名至多一次，累计上限为全部 deferred 技能各一条；规范合规技能 description ≤ 1024 字符时 331 条约 33.9 万字符（仅估算；pi 与渲染均不截断 description）。压缩后保留区外条目不再计数并可重新推送。缓解：`updateFullSkillCount` 默认 3、阈值过滤、L1 与 name-only 按名去重；无 token 预算/上限为本设计已记录的接受风险。
+17. **Prompt injection / 信任边界**：推送内容来自本地 `SKILL.md` 的 name、description、location，经 `custom → user` 或映射后的 `system` 进入上下文；`escapeXml` 只转义 XML 元字符，不中和描述中的指令式文本。缓解：只注入元数据与固定 notice，不执行或解析技能内容；技能目录本身是模型可读的本地信任来源；渲染与行为测试验证元字符被转义，指令式文本作为普通不可信内容原样保留（不承诺中和）。
+18. **隐藏消息透明度**：更新消息 `display: false`，不出现在 TUI 对话显示中；内容仅含当前技能目录已有元数据与固定提示，需要时可在会话记录的 `custom_message` 条目中查看。
+19. **deferred→default 档位切换**：已将完整描述推送过的技能若因 `/skills` pin 或 `/reload` 转为 default，会在新的系统提示词 `<available_skills>` 中再次出现完整描述（历史更新消息无法撤回）。这是显式档位变更的预期结果；自动推送的完整描述去重不变量仅约束推送通道。
+20. **可发现性假设与回退**：模型只看到 name/location 时是否总会主动调用 `skills_search` 是待验证假设；opt-in `run-real.mjs` observation probe 记录更新字符数、是否调用 `skills_search`、是否直接读取命中技能（§9 待办 8）。若效果不佳或推送开销不可接受，可报告并 `enabled: false` 关闭插件；不提供独立开关（`updateFullSkillCount: 0` 仍发送 name-only）。
+21. **兼容性前提**：`context_with_system`、`buildSessionProjection()`、`ProjectedSessionEntry`、`context_edit`、`convertToLlm()`、`parseSkillBlock()`、`supportsMidConvoSystemMessages` 已对照 pi 1.9.0/1.9.1/1.10.0 核验；peer 保持 `>=1.9.0 <2.0.0`。若未来引入新的宿主 API，实现前再复核对应版本。
 
 ---
 
@@ -534,6 +561,7 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 - `stub-provider.mjs` / `run-behavior.mjs`：本地 OpenAI-compatible stub 同时支持 `/r/<runId>/v1/chat/completions`（`openai-completions`）与 `/r/<runId>/v1/responses`（`openai-responses`）。Responses SSE 使用 `event: <type>\ndata: <json>\n\n`，pi-ai 按 JSON `type` 分派；stub 发出 `response.created`、`output_item.added/done`、文本/函数调用 delta 与带 `status`/`usage` 的 `response.completed`。`models.json` 为两协议配置 compat 开/关模型，并为 Responses 配置 `reasoning: true` 模型（期望 `developer` 角色）。每次 CLI 调用使用独立 `/r/<runId>/v1` 路径与独立捕获文件；请求解析 helper 对双协议归一化（`requestSystem` 支持 `instructions`/system/developer input，`normalizeRequestMessages` 映射 function_call/function_call_output，`toolByName` 匹配两种工具结构）。每个用例重建同一绝对路径的隔离 `HOME`、`XDG_*`、`TMPDIR`、agent 目录与技能 fixture，父进程 `PI_*` 不继承。
 - 核心场景（38 项）覆盖：原有 29 项（settings 包加载、`enabled:false` 字节一致、separate 原生块字节一致、no-defer、reader 模式、takeover、外部扩展交互、模型切换、搜索、usage、命令输出/交互、compaction/epoch、pin/auto、session switch、结构变化、独立 CLI 字节稳定）加上：双协议与 compat 模型角色差异（system/developer/user）、`fullLimit` 0/溢出、`/skill:` 整轮跳过与陈旧块、无匹配/passthrough/`forceSystemPrompt`/无 reader、同会话多轮去重与角色/字节稳定、`skills_search` 结果跨轮去重、name-only 去重与升级、压缩后重推、Responses 工具循环续跑。`report.json` 记录每请求 `requestBytes` 与 `maxRequestBytes`。custom 消息负例、`/reload`/resume/fork 与 `context_edit` 由 `test/e2e.test.ts` 覆盖，不进入行为测试。
 - 独立 Anthropic 实验：`bun test/behavior/run-anthropic-payload.mjs` 直接调用 `@earendil-works/pi-ai/compat` 的 `complete()` 打本地 Anthropic-compatible stub（不读取凭据、不联网，不修改生产白名单），检查两轮更新块索引/归一化字节一致与 tool_use→toolResult 循环，写 `REPORT_PATH` JSON 并以 0/1/2 退出；live opt-in 仅在 `ANTHROPIC_SECRET_PATH` 时通过 `real-proxy.mjs` 的 `authMode: "x-api-key"` 注入凭据。
+- Provider Matrix：`openai-completions` 与 `openai-responses` 由本地 stub 行为测试覆盖（system/developer 角色、跨轮稳定、工具循环），`openai-responses` 另有 opt-in `run-real.mjs` OpenRouter Responses 冒烟；`anthropic-messages` 由独立 `run-anthropic-payload.mjs` 本地 stub 实验与可选 live opt-in 覆盖；其他适配器不在本设计白名单内，若出现相邻 `user` 消息合并/重排或结构失败，记录实际行为并评估将该 API 移出白名单（结果记录 §10）。
 - `run-real.mjs`：ready 基线与 Goal 8 observation probe（记录更新字符数、是否调用 `skills_search`、是否直接读取命中技能及技能名到报告 `observations`）；不改变默认 gating。
 - 运行方式：`podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .`，再 `podman run --rm -e CAPTURE_DIR=/artifacts/captures -e REPORT_PATH=/artifacts/report.json -v "$PWD/test/behavior/artifacts:/artifacts:Z" pi-skills-defer-behavior:local`。
 - 当前结果（2026-12-20，pi 1.10.0，干净容器）：**38/38 核心场景通过**；3 个 probe（L1 短查询、发现顺序、相对路径 usage）均以 `strict: true` 通过，`report.json` `ok: true`，`maxRequestBytes: 8971`，退出码 0。Anthropic 本地 stub 实验 `ok: true`、`suggestion: "add-whitelist"`（`update` 索引 1/1、`normalizedEqual: true`、`cacheControlMoved: true` 仅观察、`toolLoopOk: true`）；live opt-in 与 `run-real.mjs` observation 本次 `not run (opt-in)`。
@@ -549,9 +577,9 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 
 ## 9. 实现状态
 
-**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试；2026-12-17 落地 `/skills` 交互回环、三类 pin、`newSkillDefaultPin`、首次使用引导与未就绪 passthrough、按 pin 过滤与按名称/描述搜索；2026-12-20 按 `pi-skills-defer-availability-update.md` 落地自动 `<system-availability-update>` 推送、完整描述/name-only 去重、`updateFullSkillCount`、共享 `renderSkillEntry`、`warnOnceByKey` 与请求期 system 角色映射（含 passthrough 例外）。本地测试共 **390 项全部通过**（17 个测试文件，含新增 `test/update.test.ts` 与 `test/packaging.test.ts` 的消费者安装用例；`tsc --noEmit` 无错误）。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **38/38 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，`maxRequestBytes: 8971`，退出码 0）。Anthropic 本地 stub 实验 `bun test/behavior/run-anthropic-payload.mjs` 退出码 0：`ok: true`、`suggestion: "add-whitelist"`（更新块索引 1/1、归一化一致、`toolLoopOk: true`；`cacheControlMoved: true` 仅观察）。measurement 用例输出 `PI_SKILLS_DEFER_MEASUREMENTS`：331 技能（323 deferred）、300 会话条目、coldStartMs ≈ 20.7 ms、warmMs ≈ 1.6 ms、longSessionMs ≈ 1.7 ms（机器相关，无硬阈值）。真实 provider 冒烟（OpenRouter Responses API）与 Goal 8 observation、Anthropic live opt-in 本次未运行（`not run (opt-in)`）；历史结果见 §10 第八轮。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
+**已完成**：包结构、全部纯模块与单元测试、`index.ts` 接线、契约测试、经 pi 真实扩展加载器与事件生命周期的端到端测试、多进程并发测试、锁的确定性测试、干净安装的打包测试；2026-12-17 落地 `/skills` 交互回环、三类 pin、`newSkillDefaultPin`、首次使用引导与未就绪 passthrough、按 pin 过滤与按名称/描述搜索；2026-12-20 落地自动 `<system-availability-update>` 推送、完整描述/name-only 去重、`updateFullSkillCount`、共享 `renderSkillEntry`、`warnOnceByKey` 与请求期 system 角色映射（含 passthrough 例外）。本地测试共 **390 项全部通过**（17 个测试文件，含新增 `test/update.test.ts` 与 `test/packaging.test.ts` 的消费者安装用例；`tsc --noEmit` 无错误）。干净容器行为测试（`test/behavior/`）在 pi 1.10.0 上 **38/38 核心场景通过**、**3/3 probes 通过**（均 `strict: true`，`report.json` `ok: true`，`maxRequestBytes: 8971`，退出码 0）。Anthropic 本地 stub 实验 `bun test/behavior/run-anthropic-payload.mjs` 退出码 0：`ok: true`、`suggestion: "add-whitelist"`（更新块索引 1/1、归一化一致、`toolLoopOk: true`；`cacheControlMoved: true` 仅观察）。measurement 用例输出 `PI_SKILLS_DEFER_MEASUREMENTS`：331 技能（323 deferred）、300 会话条目、coldStartMs ≈ 20.7 ms、warmMs ≈ 1.6 ms、longSessionMs ≈ 1.7 ms（机器相关，无硬阈值）。真实 provider 冒烟（OpenRouter Responses API）与 Goal 8 observation、Anthropic live opt-in 本次未运行（`not run (opt-in)`）；历史结果见 §10 第八轮。第七轮实现侧修复（原待办 7）已全部落地：L1 顺序与阈值、tracker 路径规范化、锁 `linkSync`/损坏锁恢复、takeover 精确头部与纯函数漂移单测、notice 文案、`classificationFor` 的 `epochDirty` 与禁用技能指纹一致性、Containerfile 固定版本、ordering probe 期望；另修复了 `mergeDeltas` 同毫秒 pin 平局方向、只读 `/skills` 在禁用技能下的会话中晋升、TUI 未知子命令与 `searchIndex` 失效等边界。
 
-模块清单：`types` / `config` / `atomic` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `update` / `guide` / `skills-ui` / `command` / `index`。新增 `@earendil-works/pi-tui` peer `"*"`（dev 固定 1.9.1）。
+模块清单：`types` / `config` / `atomic` / `store` / `lock` / `catalog` / `render` / `takeover` / `apply` / `search` / `tracker` / `triggers` / `update` / `guide` / `skills-ui` / `command` / `index`。新增 `@earendil-works/pi-tui` peer `"*"`（dev 固定 1.9.1）。实现细节：`src/takeover.ts` 保留私有 `renderNameOnlyEntry` 作为委托共享 `renderSkillEntry` 的薄包装（不再复制 `<skill>` 模板，`escapeXml` import 已移除），其余与 §4.8 一致。
 
 **待办**（仅剩需要外部资源或人工验证的项）：
 
@@ -684,7 +712,7 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 
 ### 第十轮：自动 availability-update 恢复与请求期 system 角色映射实现（2026-12-20）
 
-按 `pi-skills-defer-availability-update.md` 完成实现与验证：回退 C3，恢复 `<system-availability-update>` 自动推送并与 `skills_search` 并存；推送只在 `before_agent_start` 的 user 消息轮次评估，复用 `searchSkills()`，完整描述与 name-only 均从 `ctx.sessionManager.buildSessionProjection().entries` 逐轮重建去重，覆盖压缩、`context_edit`、`/reload`、resume 与 fork；`updateFullSkillCount` 默认 3、`0` 只发 name-only；`context_with_system` 对 compat flag + 初始白名单 API 做请求期 system 角色映射，passthrough 下仍映射历史自有更新消息；`render.ts` 共享 `renderSkillEntry` 与 `renderAvailabilityUpdate`；推送失败以 `warnOnceByKey("availability-update-failed", ...)` 每会话隔离诊断一次。
+完成实现与验证：回退 C3，恢复 `<system-availability-update>` 自动推送并与 `skills_search` 并存；推送只在 `before_agent_start` 的 user 消息轮次评估，复用 `searchSkills()`，完整描述与 name-only 均从 `ctx.sessionManager.buildSessionProjection().entries` 逐轮重建去重，覆盖压缩、`context_edit`、`/reload`、resume 与 fork；`updateFullSkillCount` 默认 3、`0` 只发 name-only；`context_with_system` 对 compat flag + 初始白名单 API 做请求期 system 角色映射，passthrough 下仍映射历史自有更新消息；`render.ts` 共享 `renderSkillEntry` 与 `renderAvailabilityUpdate`；推送失败以 `warnOnceByKey("availability-update-failed", ...)` 每会话隔离诊断一次。
 
 | # | 发现 / 决策 | 证据与处理 |
 |---|---|---|
@@ -695,6 +723,24 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 | 58 | **请求期 system 角色映射** | 仅 `config.enabled` 时注册 `context_with_system`；`supportsSystemUpgrade` 要求 `compat.supportsMidConvoSystemMessages === true` 且 `api ∈ {openai-completions, openai-responses}`；按原索引替换自有字符串 content 的 custom 消息为 system，其它消息与首条 system 不动，无匹配返回 `undefined`；**passthrough 下仍映射历史自有消息**并写入契约 #12；`anthropic-messages` 生产白名单保持不变。 |
 | 59 | **fail-soft** | 推送评估与消息构造整段 `try/catch`，异常不影响已完成 `applyCatalog` 与 options 写回；`warnOnce(message)` 不变，新增 `warnOnceByKey(key, message)` 复用 `warned`，固定键 `"availability-update-failed"`，`session_start` 只删该键。 |
 | 60 | **宿主兼容与实验/验证结果** | `context_with_system`、`buildSessionProjection`、`context_edit`、`convertToLlm`、`parseSkillBlock`、`supportsMidConvoSystemMessages` 已对照 pi 1.9.0 / 1.9.1 / 1.10.0 源码核验，peer 保持 `>=1.9.0 <2.0.0`。仓库 vitest **390/390**、`tsc --noEmit` 0；干净容器行为测试（pi 1.10.0）**38/38 场景 + 3/3 strict probes**、`report.json` `ok: true`、`maxRequestBytes: 8971`。`run-anthropic-payload.mjs` 本地 stub 实验：`ok: true`、`requests: 4`、`update: {request1Index: 1, request2Index: 1, normalizedEqual: true, cacheControlMoved: true}`、`toolLoopOk: true`、`suggestion: "add-whitelist"`、退出码 0；`cacheControlMoved` 仅观察，按设计在后续变更中决定是否加入白名单。measurement：`{"skillCount":331,"deferredCount":323,"sessionEntries":300,"coldStartMs":20.69,"warmMs":1.57,"longSessionMs":1.68}`（单次机器相关观测，无硬阈值）。Anthropic live opt-in、`run-real.mjs` Goal 8 observation 本次 `not run (opt-in)`。 |
+
+**第十轮补充：未闭合问题与备选方案**
+
+- **Open Question 1（`anthropic-messages` 是否加入 `AVAILABILITY_SYSTEM_UPGRADE_APIS`）**：本地 stub 实验已完成（`ok: true`、`suggestion: "add-whitelist"`，§10 #60）；本次保持生产白名单为 `openai-completions`、`openai-responses`，加入 `anthropic-messages` 留待后续变更；live opt-in 未运行（`not run (opt-in)`）。
+- **Open Question 2（各 provider 对相邻同角色 `user` 消息的处理）**：本地 stub 行为测试已覆盖 `openai-completions` 与 `openai-responses`（含 `system`/`developer`/`user` 角色与跨轮稳定）；其余适配器（含真实 `anthropic-messages` 适配器）按 Provider Matrix 继续记录；若某适配器重排或合并相邻消息，记录实际影响并评估将该 API 从白名单排除。
+
+| 已否决备选方案 | 否决理由 |
+|---|---|
+| A 维持现行 C3 的纯拉取模式 | 漏召回会导致技能不被发现；上下文增长可通过阈值与去重控制，撤回已推送描述并非必要。 |
+| B 纯自动推送并移除 `skills_search` 工具 | 阈值误判或 `triggerThreshold` 偏保守时模型失去主动检索逃生口；选择让自动推送与工具并存。 |
+| C 通过 `systemPromptOptions.sections` 借道 pi 的 system update 文本 | section 是持久补丁，推送后需下轮清理；默认不支持中段 system 的模型会通过 `collapseSystemMessages()` 折叠进首条 system prompt，每次推送与清理都改写系统前缀；包装文案为 request-time 可变，且折叠后旧内容被覆盖、无法从上下文重建去重集合。 |
+| D 只使用 `custom` 角色消息、不升级为 `system` | 模型看到的是 user 角色消息，指令层级低于 system prompt；在兼容模型上通过 `context_with_system` 原地映射获得 system 角色，同时保持消息位置、顺序与字节稳定；未通过白名单的模型回退 `custom → user`。 |
+| E 仅按 compat flag 放行所有 API（不设白名单） | 误放行与保守回退代价高度不对称；自定义模型配置或未测试适配器可能错误声明 flag，后端对中段/尾部 system 消息重排、折叠或返回 400；采用 compat flag + 已验证 API 白名单。 |
+| F 仅内存 Set 跟踪已发送集合，或持久化到 `data.json` | 内存 Set 在 `/reload`、resume、fork 后重置而历史更新仍在，会重复发送；`data.json` 需按 session id 管理、处理分支/fork 继承、并发合并与过期清理且仍可能与当前上下文不一致；改为每轮从 `buildSessionProjection()` 重建。 |
+| G 改变 `skills_search` 工具行为抑制重复，或不把工具结果计入推送去重 | 在工具内过滤需访问会话投影、改变工具契约与模型预期；不计入则主动搜索后自动推送会再次给出完整描述；保持工具契约并让工具结果计入后续自动推送去重。 |
+| H 完全不发送 name-only、限制 name-only 总数，或使用 token 预算 | 取消 name-only 会让达到阈值但超出完整名额的命中失去排序信号；总数上限会丢弃达到阈值的命中；token 预算实现与测试复杂且仍需配置；保留 name-only 并按名称去重，不设总数上限。 |
+| I 增加 custom 消息或其它额外触发时机 | `messageType === "custom"` 不代表用户意图，支持它需内容块提取、自 `customType` 跳过与专门测试扩展；压缩/pin/搜索后等额外时机增加消息数量、上下文占用与测试分支；仅在 user 消息时触发。 |
+| J 推送使用独立阈值，或取消 L1 豁免让所有命中受 `triggerThreshold` 约束 | 独立阈值增加配置、文档与测试维度且与搜索资格分叉；取消 L1 豁免改变现行搜索契约（精确触发词/技能名本应无条件入选）；推送完全复用 `searchSkills()` 的资格与排序。 |
 
 ---
 
