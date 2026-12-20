@@ -1,6 +1,6 @@
 {
   "name": "pi-skills-defer-model",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha",
   "description": "Offline Model2Vec model assets for pi-skills-defer semantic trigger supplements.",
   "keywords": [
     "pi-skills-defer",
