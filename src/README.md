@@ -10,9 +10,9 @@ so they can be tested independently.
 
 There is no build step. `package.json` (`main`, `exports`, `pi.extensions`)
 points directly at `src/index.ts`; pi loads the TypeScript through jiti, so
-relative imports carry explicit `.ts` extensions. The extension runs against
-pi `>=1.9.0 <2.0.0`; pi packages and `typebox` are host-provided
-`peerDependencies` and must not be moved into `dependencies`.
+relative imports carry explicit `.ts` extensions. Host-provided pi packages
+and `typebox` are declared as `"*"` in `peerDependencies` (tested on pi 1.9.1
+and 1.10.0) and must not be moved into `dependencies`.
 
 Per-turn data flow (`before_agent_start`):
 

@@ -103,7 +103,7 @@ pi install npm:pi-skills-defer
 
 Then restart pi, or run `/reload`.
 
-Requires pi `>=1.9.0 <2.0.0`.
+Declares host-provided pi packages and `typebox` as `"*"` in `peerDependencies` (tested on pi `1.9.1` and `1.10.0`).
 
 The automatic update pipeline works with lexical matching alone. A normal
 install also fetches the companion `pi-skills-defer-model` package through

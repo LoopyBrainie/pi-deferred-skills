@@ -64,9 +64,11 @@ describe("packaging", () => {
 			optionalDependencies?: Record<string, string>;
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
-		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-agent-core"]).toBe("*");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-ai"]).toBe("*");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe("*");
 		expect(pkg.peerDependencies?.["@earendil-works/pi-tui"]).toBe("*");
-		expect(pkg.peerDependencies?.typebox).toBeDefined();
+		expect(pkg.peerDependencies?.typebox).toBe("*");
 		// host provided packages must never be bundled
 		expect(pkg.dependencies ?? {}).toEqual({});
 		expect(pkg.optionalDependencies).toEqual({ "pi-skills-defer-model": "0.1.0" });

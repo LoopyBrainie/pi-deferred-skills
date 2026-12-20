@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-`pi-skills-defer` 是 pi（`@earendil-works/pi-coding-agent`）的扩展包：把技能目录切成两档——**default** 保留完整描述、由 pi 原生渲染（字节与 pi 单独渲染同一子集完全一致）；**deferred** 只列 name + location。每次 user 消息会在 `before_agent_start` 触发一次 `<system-availability-update>` 自动推送（最多 `updateFullSkillCount` 条完整描述，其余命中的 name-only；完整描述与 name-only 均去重），同时模型仍可用 `skills_search` 工具按需查描述，再用普通 `read` 工具加载。另提供 `/skills` 命令（无参数为交互管理器或未就绪引导，子命令 `list` / `pin` / `auto` / `defer` / `show` / `setting`）。用户视角的 pin 有三类：`default` / `auto` / `deferred`；`newSkillDefaultPin` 配置新技能默认策略，缺策略或存在未 pin 可见技能时插件完全 passthrough，直到通过 `/skills` 完成设置并 `/reload`。peer 范围 `>=1.9.0 <2.0.0`；`@earendil-works/pi-tui` 为宿主 peer `"*"`（dev 固定 1.9.1）。全部宿主行为结论对照 pi 1.9.0 / 1.9.1 / 1.10.0 源码核验。
+`pi-skills-defer` 是 pi（`@earendil-works/pi-coding-agent`）的扩展包：把技能目录切成两档——**default** 保留完整描述、由 pi 原生渲染（字节与 pi 单独渲染同一子集完全一致）；**deferred** 只列 name + location。每次 user 消息会在 `before_agent_start` 触发一次 `<system-availability-update>` 自动推送（最多 `updateFullSkillCount` 条完整描述，其余命中的 name-only；完整描述与 name-only 均去重），同时模型仍可用 `skills_search` 工具按需查描述，再用普通 `read` 工具加载。另提供 `/skills` 命令（无参数为交互管理器或未就绪引导，子命令 `list` / `pin` / `auto` / `defer` / `show` / `setting`）。用户视角的 pin 有三类：`default` / `auto` / `deferred`；`newSkillDefaultPin` 配置新技能默认策略，缺策略或存在未 pin 可见技能时插件完全 passthrough，直到通过 `/skills` 完成设置并 `/reload`。宿主提供的 pi 相关包与 `typebox` 均在 `peerDependencies` 声明为 `"*"`（dev 固定 1.9.1）。全部宿主行为结论对照 pi 1.9.0 / 1.9.1 / 1.10.0 源码核验。
 
 **权威设计文档：`pi-skills-defer-设计.md`**。§1 是已核验的 pi 宿主行为事实，§5 事件接线表，§8 契约测试清单，§8.1 行为测试要求（已实现），§9 实现状态与待办，§10 评审修正记录（第一至第十二轮）。实现或测试变更须同步该文档；涉及 pi 行为的断言以 §1 的源码核验为准，不凭记忆。
 

@@ -261,7 +261,7 @@ describe("contract: the package manifest declares the extension entry point", ()
 			peerDependencies?: Record<string, string>;
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
-		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe("*");
 	});
 });
 
