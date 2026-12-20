@@ -5,11 +5,13 @@ export type FileReadTool = "read" | "bash" | "indirect";
 
 const OPEN_TAG = "<available_skills>";
 const CLOSE_TAG = "</available_skills>";
+const UPDATE_OPEN_TAG = "<system-availability-update>";
+const UPDATE_CLOSE_TAG = "</system-availability-update>";
 
 const LOAD_HINT = {
-	read: "use the read tool to load its file",
-	bash: "use bash to load its file",
-	indirect: "load its file with the available file-reading tool",
+	read: "use the read tool to load a skill's file when the task matches its description",
+	bash: "use bash to load a skill's file when the task matches its description",
+	indirect: "load a skill's file when the task matches its description",
 } satisfies Record<FileReadTool, string>;
 
 /**
@@ -42,28 +44,42 @@ export function escapeXml(value: string): string {
 		.replace(/'/g, "&apos;");
 }
 
+function skillsSearchHint(reader: FileReadTool): string {
+	return `Use the skills_search tool to see what a skill does, then ${LOAD_HINT[reader]}.`;
+}
+
 /**
  * The explanation shown next to name-only skills.
  *
- * It names the reader pi will actually use, so the model is not told to reach
- * for a tool that is not available.
+ * The scope sentence and the loading sentence mirror pi's own system prompt;
+ * the reading hint names the reader pi will actually use, so the model is not
+ * told to reach for a tool that is not available.
  */
 export function buildNotice(mode: RenderMode, reader: FileReadTool): string {
 	const cause =
 		mode === "takeover"
 			? "Some skills in this list are shown by name only"
-			: "The skills below are listed by name only";
-	return `${cause}: their descriptions are withheld until the task looks relevant. Use the skills_search tool to see what a skill does, then ${LOAD_HINT[reader]}.`;
+			: "The following skills are listed by name only";
+	return `${cause}: their descriptions are withheld until the task looks relevant. ${skillsSearchHint(reader)}`;
 }
 
-/** Render one skill entry without its description. */
-function renderNameOnlyEntry(skill: SkillInfo): string {
-	return [
+/** Render one `<skill>` entry, matching pi's native indentation and tags. */
+export function renderSkillEntry(
+	entry: { name: string; description?: string; location: string },
+	includeDescription: boolean,
+): string {
+	const lines = [
 		"  <skill>",
-		`    <name>${escapeXml(skill.name)}</name>`,
-		`    <location>${escapeXml(skill.filePath)}</location>`,
+		`    <name>${escapeXml(entry.name)}</name>`,
+	];
+	if (includeDescription) {
+		lines.push(`    <description>${escapeXml(entry.description ?? "")}</description>`);
+	}
+	lines.push(
+		`    <location>${escapeXml(entry.location)}</location>`,
 		"  </skill>",
-	].join("\n");
+	);
+	return lines.join("\n");
 }
 
 /**
@@ -76,8 +92,36 @@ function renderNameOnlyEntry(skill: SkillInfo): string {
 export function renderDeferredSection(deferred: SkillInfo[], notice: string): string {
 	const lines: string[] = [OPEN_TAG, notice];
 	for (const skill of deferred) {
-		lines.push(renderNameOnlyEntry(skill));
+		lines.push(renderSkillEntry({ name: skill.name, location: skill.filePath }, false));
 	}
 	lines.push(CLOSE_TAG);
+	return lines.join("\n");
+}
+
+/**
+ * Render an automatic availability-update message.
+ *
+ * The notice is the block's first line as bare text (no `<notice>` wrapper and
+ * no blank line after it), mirroring pi's own prompt style. Full entries come
+ * first, then name-only entries, each group preserving hit order. The caller
+ * only invokes this with at least one entry.
+ */
+export function renderAvailabilityUpdate(
+	full: readonly { name: string; description?: string; location: string }[],
+	nameOnly: readonly { name: string; location: string }[],
+	reader: FileReadTool,
+): string {
+	const notice =
+		nameOnly.length > 0
+			? `Some skills matching the current message are listed by name only: their descriptions are withheld. ${skillsSearchHint(reader)}`
+			: `The following skills match the current message; ${LOAD_HINT[reader]}.`;
+	const lines: string[] = [UPDATE_OPEN_TAG, notice];
+	for (const entry of full) {
+		lines.push(renderSkillEntry(entry, true));
+	}
+	for (const entry of nameOnly) {
+		lines.push(renderSkillEntry(entry, false));
+	}
+	lines.push(UPDATE_CLOSE_TAG);
 	return lines.join("\n");
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildSearchIndex, normalizePhrase, searchSkills, tokenize } from "../src/search.ts";
+import {
+	buildSearchIndex,
+	normalizePhrase,
+	searchSkills,
+	searchSkillsDetailed,
+	tokenize,
+} from "../src/search.ts";
 import type { SkillSearchEntry } from "../src/search.ts";
 
 function entry(name: string, description: string, triggers: string[] = []): SkillSearchEntry {
@@ -29,6 +35,11 @@ describe("tokenize", () => {
 
 	it("normalises full width characters", () => {
 		expect(tokenize("ＰＤＦ")).toEqual(["pdf"]);
+	});
+
+	it("stems a simple trailing plural s", () => {
+		expect(tokenize("tables table")).toEqual(["table", "table"]);
+		expect(tokenize("class pass")).toEqual(["class", "pass"]);
 	});
 
 	it("returns an empty list for empty input", () => {
@@ -127,5 +138,126 @@ describe("searchSkills", () => {
 	it("returns an empty list for an empty query", () => {
 		const index = buildSearchIndex([entry("pdf-tools", "Extract text from PDF files.")]);
 		expect(searchSkills(index, "", 3, 0.6)).toHaveLength(0);
+	});
+
+	it("matches a one-character skill name when tokenization drops it", () => {
+		const index = buildSearchIndex([entry("r", "Does something unrelated.")]);
+		const hits = searchSkills(index, "r", 3, 0.6);
+		expect(hits.map((hit) => hit.name)).toEqual(["r"]);
+	});
+
+	it("matches a one-character trigger when tokenization drops it", () => {
+		const index = buildSearchIndex([
+			entry("trigger-target", "Does something unrelated.", ["q"]),
+		]);
+		const hits = searchSkills(index, "q", 3, 0.6);
+		expect(hits.map((hit) => hit.name)).toEqual(["trigger-target"]);
+	});
+
+	it("does not let the L2 threshold filter a skill-name match", () => {
+		const index = buildSearchIndex([entry("pdf-tools", "Extract text from files.")]);
+		const hits = searchSkills(index, "pdf-tools", 3, 0.99);
+		expect(hits.map((hit) => hit.name)).toContain("pdf-tools");
+	});
+
+	it("does not let the L2 threshold filter a trigger match", () => {
+		const index = buildSearchIndex([
+			entry("triggered", "Unrelated description.", ["acrobat reader"]),
+		]);
+		const hits = searchSkills(index, "acrobat reader", 3, 1);
+		expect(hits.map((hit) => hit.name)).toContain("triggered");
+	});
+
+	it("evaluates L1 even when another query token has no corpus match", () => {
+		const index = buildSearchIndex([
+			entry("r", "Does something unrelated."),
+			entry("other", "Another unrelated skill."),
+		]);
+		const hits = searchSkills(index, "r nonexistentword", 3, 0.99);
+		expect(hits.map((hit) => hit.name)).toContain("r");
+	});
+
+	it("still applies the threshold to L2-only matches", () => {
+		const index = buildSearchIndex([entry("pdf-tools", "Extract text and tables from PDF files.")]);
+		expect(searchSkills(index, "extract tables from pdf", 3, 0.99)).toHaveLength(0);
+	});
+});
+
+describe("searchSkillsDetailed", () => {
+	it("marks an exact skill-name hit as L1 with score 0.9", () => {
+		const index = buildSearchIndex([entry("pdf-tools", "Does something entirely different.")]);
+		const hits = searchSkillsDetailed(index, "pdf-tools", 3, 0.99);
+		expect(hits).toEqual([
+			{
+				name: "pdf-tools",
+				description: "Does something entirely different.",
+				location: "/skills/pdf-tools/SKILL.md",
+				score: 0.9,
+				source: "l1",
+			},
+		]);
+	});
+
+	it("marks a trigger hit as L1 with score 1.0 and bypasses the threshold", () => {
+		const index = buildSearchIndex([
+			entry("triggered", "Unrelated description.", ["acrobat reader"]),
+		]);
+		const hits = searchSkillsDetailed(index, "acrobat reader", 3, 1);
+		expect(hits[0]).toMatchObject({ name: "triggered", score: 1, source: "l1" });
+	});
+
+	it("returns one L1 hit when a skill matches both its name and description", () => {
+		const index = buildSearchIndex([
+			entry("pdf-tools", "Extract text and tables from PDF files."),
+		]);
+		const hits = searchSkillsDetailed(index, "pdf-tools extract tables from pdf files", 3, 0.6);
+		expect(hits).toHaveLength(1);
+		expect(hits[0]).toMatchObject({ name: "pdf-tools", source: "l1", score: 0.9 });
+	});
+
+	it("marks threshold-passing L2-only hits as l2", () => {
+		const index = buildSearchIndex([entry("pdf-tools", "Extract text and tables from PDF files.")]);
+		const hits = searchSkillsDetailed(index, "extract tables from pdf", 3, 0.6);
+		expect(hits.length).toBeGreaterThan(0);
+		expect(hits[0]?.source).toBe("l2");
+		expect(hits[0]?.score).toBeGreaterThanOrEqual(0.6);
+	});
+
+	it("filters L2-only hits by threshold and honours limit", () => {
+		const index = buildSearchIndex([
+			entry("a", "pdf pdf pdf pdf"),
+			entry("b", "pdf pdf pdf"),
+			entry("c", "pdf pdf"),
+		]);
+		expect(searchSkillsDetailed(index, "pdf", 3, 0.99)).toEqual([]);
+		expect(searchSkillsDetailed(index, "pdf", 2, 0.1).length).toBeLessThanOrEqual(2);
+	});
+
+	it("sorts L1 before L2 even when the L2 score is higher", () => {
+		const index = buildSearchIndex([
+			entry("pdf-tools", `${"pdf ".repeat(20)}extract`),
+			entry("named", "Unrelated."),
+		]);
+		const hits = searchSkillsDetailed(index, "pdf named", 5, 0.1);
+		expect(hits.map((hit) => [hit.name, hit.source])).toEqual([
+			["named", "l1"],
+			["pdf-tools", "l2"],
+		]);
+	});
+
+	it("orders hits within a tier by score then name", () => {
+		const index = buildSearchIndex([
+			entry("b", "pdf pdf pdf pdf"),
+			entry("a", "pdf pdf pdf pdf"),
+			entry("c", "pdf pdf"),
+		]);
+		const hits = searchSkillsDetailed(index, "pdf", 5, 0.1);
+		expect(hits.map((hit) => hit.name)).toEqual(["a", "b", "c"]);
+	});
+
+	it("returns an empty list for an empty query or index", () => {
+		const index = buildSearchIndex([entry("pdf-tools", "Extract text from PDF files.")]);
+		expect(searchSkillsDetailed(index, "", 3, 0.6)).toEqual([]);
+		expect(searchSkillsDetailed(buildSearchIndex([]), "pdf", 3, 0.6)).toEqual([]);
 	});
 });

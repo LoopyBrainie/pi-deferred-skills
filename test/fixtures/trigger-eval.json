@@ -1,0 +1,487 @@
+{
+  "version": 1,
+  "replay": [
+    {
+      "id": "replay-5",
+      "prompt": "exa-search\n告诉我你的message有没有增加关于skills的信息",
+      "expect": {
+        "includeAll": [
+          "exa-search"
+        ]
+      }
+    },
+    {
+      "id": "replay-10",
+      "prompt": "我正在测试pi-deferred-skills插件，我需要知道，你的message具体有什么，这个skills目前是name only还是增补了详细描述",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "replay-12",
+      "prompt": "这是system message已经存在的还是后面增补的",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "replay-14",
+      "prompt": "我现在尝试一些模糊的关键词：\napi设计、kotlin、持续learning\n你不要使用skills_search工具\n告诉我触发增补机制补充了什么skills的详细信息",
+      "expect": {
+        "includeAll": [
+          "api-design",
+          "kotlin-patterns",
+          "continuous-learning"
+        ]
+      }
+    },
+    {
+      "id": "replay-20",
+      "prompt": "直接告诉我message有什么变化<system-availability-update>部分",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "replay-22",
+      "prompt": "api-design",
+      "expect": {
+        "exactFull": [
+          "api-design",
+          "backend-patterns",
+          "django-patterns"
+        ],
+        "exactNameOnly": [
+          "quarkus-patterns",
+          "springboot-patterns"
+        ]
+      }
+    }
+  ],
+  "ci": [
+    {
+      "id": "ci-p01",
+      "prompt": "api设计",
+      "expect": {
+        "includeAll": [
+          "api-design"
+        ]
+      }
+    },
+    {
+      "id": "ci-p02",
+      "prompt": "持续learning",
+      "expect": {
+        "includeAll": [
+          "continuous-learning"
+        ]
+      }
+    },
+    {
+      "id": "ci-p03",
+      "prompt": "kotlin",
+      "expect": {
+        "includeAll": [
+          "kotlin-patterns"
+        ]
+      }
+    },
+    {
+      "id": "ci-p04",
+      "prompt": "api设计、持续learning",
+      "expect": {
+        "includeAll": [
+          "api-design",
+          "continuous-learning"
+        ]
+      }
+    },
+    {
+      "id": "ci-p05",
+      "prompt": "帮我做api设计、kotlin",
+      "expect": {
+        "includeAll": [
+          "api-design",
+          "kotlin-patterns"
+        ]
+      }
+    },
+    {
+      "id": "ci-p06",
+      "prompt": "请按 api-design 设计接口，并参考 backend-patterns",
+      "expect": {
+        "includeAll": [
+          "api-design",
+          "backend-patterns"
+        ]
+      }
+    },
+    {
+      "id": "ci-p07",
+      "prompt": "用 terraform-patterns 检查配置，再用 network-bgp-diagnostics 排查",
+      "expect": {
+        "includeAll": [
+          "terraform-patterns",
+          "network-bgp-diagnostics"
+        ]
+      }
+    },
+    {
+      "id": "ci-p08",
+      "prompt": "react-patterns 和 typescript-patterns 怎么配合使用",
+      "expect": {
+        "includeAll": [
+          "react-patterns",
+          "typescript-patterns"
+        ]
+      }
+    },
+    {
+      "id": "ci-p09",
+      "prompt": "database-migrations 之后还要看 postgres-patterns",
+      "expect": {
+        "includeAll": [
+          "database-migrations",
+          "postgres-patterns"
+        ]
+      }
+    },
+    {
+      "id": "ci-p10",
+      "prompt": "检查 django-security，同时参考 hipaa-compliance",
+      "expect": {
+        "includeAll": [
+          "django-security",
+          "hipaa-compliance"
+        ]
+      }
+    },
+    {
+      "id": "ci-p11",
+      "prompt": "写 e2e-testing，再补 browser-qa",
+      "expect": {
+        "includeAll": [
+          "e2e-testing",
+          "browser-qa"
+        ]
+      }
+    },
+    {
+      "id": "ci-p12",
+      "prompt": "先用 deep-research 搜索，再用 exa-search 补充",
+      "expect": {
+        "includeAll": [
+          "deep-research",
+          "exa-search"
+        ]
+      }
+    },
+    {
+      "id": "ci-p13",
+      "prompt": "springboot-security、java-coding-standards 一起看",
+      "expect": {
+        "includeAll": [
+          "springboot-security",
+          "java-coding-standards"
+        ]
+      }
+    },
+    {
+      "id": "ci-p14",
+      "prompt": "vue-patterns 和 frontend-a11y 都要覆盖",
+      "expect": {
+        "includeAll": [
+          "vue-patterns",
+          "frontend-a11y"
+        ]
+      }
+    },
+    {
+      "id": "ci-p15",
+      "prompt": "rust-patterns 和 rust-testing 做 review",
+      "expect": {
+        "includeAll": [
+          "rust-patterns",
+          "rust-testing"
+        ]
+      }
+    },
+    {
+      "id": "ci-p16",
+      "prompt": "messages-ops 和 token-budget-advisor 要不要一起用",
+      "expect": {
+        "includeAll": [
+          "messages-ops",
+          "token-budget-advisor"
+        ]
+      }
+    },
+    {
+      "id": "ci-p17",
+      "prompt": "按 tdd-workflow 写 python-testing 用例",
+      "expect": {
+        "includeAll": [
+          "tdd-workflow",
+          "python-testing"
+        ]
+      }
+    },
+    {
+      "id": "ci-p18",
+      "prompt": "用 continuous-learning 复盘，再参考 growth-log",
+      "expect": {
+        "includeAll": [
+          "continuous-learning",
+          "growth-log"
+        ]
+      }
+    },
+    {
+      "id": "ci-p19",
+      "prompt": "nextjs-turbopack 优化后检查 react-performance",
+      "expect": {
+        "includeAll": [
+          "nextjs-turbopack",
+          "react-performance"
+        ]
+      }
+    },
+    {
+      "id": "ci-p20",
+      "prompt": "用 data-scraper-agent 抓取后跑 benchmark",
+      "expect": {
+        "includeAll": [
+          "data-scraper-agent",
+          "benchmark"
+        ]
+      }
+    },
+    {
+      "id": "ci-n01",
+      "prompt": "今天下班后想去超市买点水果，顺便用手机看一下 weather 预报",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n02",
+      "prompt": "周末准备给阳台换一盆绿植，顺便用手机拍几张 photo 留作记录",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n03",
+      "prompt": "帮我把这段中文润色一下，注意保持原文的 style 不要变化",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n04",
+      "prompt": "邻居家的 cat 总爱趴在窗台上晒太阳，偶尔还会伸个懒腰",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n05",
+      "prompt": "最近想学做饭，晚上准备尝试一道简单的 pasta 食谱",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n06",
+      "prompt": "衣柜顶层有条旧 scarf，洗干净还能继续围",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n07",
+      "prompt": "我想给同事写一张 birthday 卡片，语气轻松一点",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n08",
+      "prompt": "把这周的支出记下来，月底做一个简单的 budget 总结",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n09",
+      "prompt": "晚上想看一部 movie 放松一下，推荐几部轻松的喜剧",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n10",
+      "prompt": "周末打算去爬山，出发前记得确认一下 weather 情况",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n11",
+      "prompt": "帮我把这份 email 的措辞改得礼貌一些，不要太生硬",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n12",
+      "prompt": "楼下的花坛新开了几朵 flower，清晨路过时花瓣上还挂着露珠",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n13",
+      "prompt": "hello",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n14",
+      "prompt": "what is the capital of France?",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n15",
+      "prompt": "今天心情还不错，随便聊聊吧",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n16",
+      "prompt": "请解释一下量子纠缠的基本概念",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n17",
+      "prompt": "我想订一张去上海的高铁票",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n18",
+      "prompt": "the quick brown fox jumps over the lazy dog",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n19",
+      "prompt": "请用一句话总结这段话的主要意思",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n20",
+      "prompt": "妈妈在厨房炖了一锅 soup，满屋子都是香菇和排骨的香味",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-p21",
+      "prompt": "数据库迁移",
+      "expect": {
+        "includeAll": [
+          "database-migrations"
+        ]
+      }
+    },
+    {
+      "id": "ci-p22",
+      "prompt": "安全扫描",
+      "expect": {
+        "includeAll": [
+          "security-scan"
+        ]
+      }
+    },
+    {
+      "id": "ci-p23",
+      "prompt": "架构决策记录",
+      "expect": {
+        "includeAll": [
+          "architecture-decision-records"
+        ]
+      }
+    },
+    {
+      "id": "ci-p24",
+      "prompt": "成本追踪",
+      "expect": {
+        "includeAll": [
+          "cost-tracking"
+        ]
+      }
+    },
+    {
+      "id": "ci-p25",
+      "prompt": "前端设计方向",
+      "expect": {
+        "includeAll": [
+          "frontend-design-direction"
+        ]
+      }
+    },
+    {
+      "id": "ci-n21",
+      "prompt": "漏洞扫描",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n22",
+      "prompt": "网络诊断",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n23",
+      "prompt": "邮件运营",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n24",
+      "prompt": "测试驱动开发",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n25",
+      "prompt": "我需要给房间的 react 灯换一个开关",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    },
+    {
+      "id": "ci-n26",
+      "prompt": "请帮我把这份 python 学习计划翻译成中文",
+      "expect": {
+        "mustNotTrigger": true
+      }
+    }
+  ]
+}

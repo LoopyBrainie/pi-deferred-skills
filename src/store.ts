@@ -1,10 +1,24 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import type { Config, StoreData, UsageEntry } from "./types.ts";
+import { readFileSync } from "node:fs";
+import { writeFileAtomic } from "./atomic.ts";
+import { isPinValue, type Config, type PinEntry, type PinValue, type StoreData, type UsageEntry } from "./types.ts";
 
 const DAY_MS = 86_400_000;
 
-let tempCounter = 0;
+/**
+ * Changes this session has made but not yet written to disk.
+ *
+ * The usage entries carry the *increment* since the last flush, not an
+ * absolute count. Applying a delta to the freshest possible read is what makes
+ * concurrent sessions add up instead of overwrite each other.
+ */
+export interface StoreDelta {
+	usage: Map<string, UsageEntry>;
+	pins: Map<string, PinEntry>;
+}
+
+export function emptyDelta(): StoreDelta {
+	return { usage: new Map(), pins: new Map() };
+}
 
 export function emptyStore(): StoreData {
 	return { version: 1, usage: {}, pins: {} };
@@ -18,6 +32,19 @@ function normalizeUsageEntry(value: unknown): UsageEntry | undefined {
 	if (typeof lastUsedAtMs !== "number" || !Number.isFinite(lastUsedAtMs)) return undefined;
 	if (typeof firstSeenAtMs !== "number" || !Number.isFinite(firstSeenAtMs)) return undefined;
 	return { useCount, lastUsedAtMs, firstSeenAtMs };
+}
+
+function normalizePinEntry(value: unknown): PinEntry | undefined {
+	// Legacy format: the tier used to be stored as a plain string.
+	if (isPinValue(value)) {
+		return { tier: value, updatedAtMs: 0 };
+	}
+	if (typeof value !== "object" || value === null) return undefined;
+	const record = value as Record<string, unknown>;
+	const { tier, updatedAtMs } = record;
+	if (!isPinValue(tier)) return undefined;
+	if (typeof updatedAtMs !== "number" || !Number.isFinite(updatedAtMs)) return undefined;
+	return { tier, updatedAtMs };
 }
 
 /**
@@ -59,7 +86,8 @@ export function readStore(path: string): StoreData {
 	const pins = record.pins;
 	if (typeof pins === "object" && pins !== null) {
 		for (const [name, value] of Object.entries(pins as Record<string, unknown>)) {
-			if (value === "default" || value === "deferred") store.pins[name] = value;
+			const entry = normalizePinEntry(value);
+			if (entry) store.pins[name] = entry;
 		}
 	}
 
@@ -68,22 +96,7 @@ export function readStore(path: string): StoreData {
 
 /** Write the store atomically: serialise to a sibling temp file, then rename over the target. */
 export function writeStore(path: string, data: StoreData): void {
-	const directory = dirname(path);
-	mkdirSync(directory, { recursive: true });
-	tempCounter += 1;
-	const tempPath = `${path}.tmp-${process.pid}-${tempCounter}`;
-	const payload = `${JSON.stringify(data, null, 2)}\n`;
-	try {
-		writeFileSync(tempPath, payload, "utf-8");
-		renameSync(tempPath, path);
-	} catch (error) {
-		try {
-			unlinkSync(tempPath);
-		} catch {
-			// the temp file may never have been created
-		}
-		throw error;
-	}
+	writeFileAtomic(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 /** Record one use of a skill. Returns a new store; the input is left untouched. */
@@ -123,32 +136,86 @@ export function markSeen(data: StoreData, name: string, nowMs: number): StoreDat
 }
 
 /**
- * Merge two stores, preferring the newer value for every field.
+ * Pin a batch of skills to their new pin values.
  *
- * Used before writing: a second pi session may have written the file while
- * this session was running, and a plain overwrite would lose its counters.
- * Counters are merged conservatively (the larger count wins), so a concurrent
- * increment can be lost, but a whole session's history is never dropped.
+ * Every entry in the batch shares `nowMs`, and the input store is left
+ * untouched. There is no tombstone: a pin always carries one of the three
+ * valid values.
  */
-export function mergeStores(onDisk: StoreData, local: StoreData): StoreData {
+export function setPins(
+	data: StoreData,
+	entries: ReadonlyArray<{ name: string; pin: PinValue }>,
+	nowMs: number,
+): StoreData {
+	const pins = { ...data.pins };
+	for (const entry of entries) {
+		pins[entry.name] = { tier: entry.pin, updatedAtMs: nowMs };
+	}
+	return { version: 1, usage: { ...data.usage }, pins };
+}
+
+/** Pin a single skill to a pin value. */
+export function setPin(data: StoreData, name: string, pin: PinValue, nowMs: number): StoreData {
+	return setPins(data, [{ name, pin }], nowMs);
+}
+
+/** Combine two pending deltas, as when a failed flush has to be retried. */
+export function mergeDeltas(first: StoreDelta, second: StoreDelta): StoreDelta {
+	const usage = new Map(first.usage);
+	for (const [name, entry] of second.usage) {
+		const existing = usage.get(name);
+		usage.set(
+			name,
+			existing
+				? {
+						useCount: existing.useCount + entry.useCount,
+						lastUsedAtMs: Math.max(existing.lastUsedAtMs, entry.lastUsedAtMs),
+						firstSeenAtMs: Math.min(existing.firstSeenAtMs, entry.firstSeenAtMs),
+					}
+				: { ...entry },
+		);
+	}
+
+	const pins = new Map(first.pins);
+	for (const [name, entry] of second.pins) {
+		const existing = pins.get(name);
+		if (!existing || existing.updatedAtMs <= entry.updatedAtMs) pins.set(name, entry);
+	}
+
+	return { usage, pins };
+}
+
+/**
+ * Apply a session's pending changes to the freshest possible read of the store.
+ *
+ * Usage counters add up (so two sessions that each recorded one use end up at
+ * two more), timestamps merge monotonically, and pins are resolved
+ * last-writer-wins by timestamp.
+ */
+export function applyDelta(onDisk: StoreData, delta: StoreDelta): StoreData {
 	const usage = { ...onDisk.usage };
-	for (const [name, entry] of Object.entries(local.usage)) {
+	for (const [name, entry] of delta.usage) {
 		const existing = usage[name];
 		if (!existing) {
-			usage[name] = entry;
+			usage[name] = { ...entry };
 			continue;
 		}
 		usage[name] = {
-			useCount: Math.max(existing.useCount, entry.useCount),
+			useCount: existing.useCount + entry.useCount,
 			lastUsedAtMs: Math.max(existing.lastUsedAtMs, entry.lastUsedAtMs),
 			firstSeenAtMs: Math.min(existing.firstSeenAtMs, entry.firstSeenAtMs),
 		};
 	}
-	return {
-		version: 1,
-		usage,
-		pins: { ...onDisk.pins, ...local.pins },
-	};
+
+	const pins = { ...onDisk.pins };
+	for (const [name, entry] of delta.pins) {
+		const existing = pins[name];
+		if (!existing || existing.updatedAtMs <= entry.updatedAtMs) {
+			pins[name] = entry;
+		}
+	}
+
+	return { version: 1, usage, pins };
 }
 
 /** Usage score with a half-life decay: `useCount * 0.5^(daysSinceLastUse / halfLifeDays)`. */

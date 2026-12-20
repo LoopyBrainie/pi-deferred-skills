@@ -19,7 +19,7 @@ function packInto(directory: string): string {
 }
 
 describe("packaging", () => {
-	it("ships the files pi needs and nothing else", () => {
+	it("ships exactly the files pi needs and nothing else", () => {
 		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
 		const tarball = packInto(directory);
 
@@ -28,14 +28,32 @@ describe("packaging", () => {
 			.filter(Boolean)
 			.sort();
 
-		expect(listing).toContain("package/package.json");
-		expect(listing).toContain("package/README.md");
-		expect(listing).toContain("package/CHANGELOG.md");
-		expect(listing).toContain("package/src/index.ts");
-		expect(listing).toContain("package/src/takeover.ts");
-		// tests and local build output must not ship
-		expect(listing.some((entry) => entry.startsWith("package/test/"))).toBe(false);
-		expect(listing.some((entry) => entry.startsWith("package/node_modules/"))).toBe(false);
+		expect(listing).toEqual([
+			"package/CHANGELOG.md",
+			"package/LICENSE",
+			"package/README.md",
+			"package/package.json",
+			"package/src/README.md",
+			"package/src/apply.ts",
+			"package/src/atomic.ts",
+			"package/src/catalog.ts",
+			"package/src/command.ts",
+			"package/src/config.ts",
+			"package/src/guide.ts",
+			"package/src/index.ts",
+			"package/src/lock.ts",
+			"package/src/pipeline.ts",
+			"package/src/render.ts",
+			"package/src/search.ts",
+			"package/src/semantic.ts",
+			"package/src/skills-ui.ts",
+			"package/src/store.ts",
+			"package/src/takeover.ts",
+			"package/src/tracker.ts",
+			"package/src/triggers.ts",
+			"package/src/types.ts",
+			"package/src/update.ts",
+		]);
 	}, 60_000);
 
 	it("declares the pi manifest and the host packages as peers", () => {
@@ -43,26 +61,35 @@ describe("packaging", () => {
 			pi?: { extensions?: string[] };
 			peerDependencies?: Record<string, string>;
 			dependencies?: Record<string, string>;
+			optionalDependencies?: Record<string, string>;
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
-		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
-		expect(pkg.peerDependencies?.typebox).toBeDefined();
+		expect(pkg.peerDependencies?.["@earendil-works/pi-agent-core"]).toBe("*");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-ai"]).toBe("*");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe("*");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-tui"]).toBe("*");
+		expect(pkg.peerDependencies?.typebox).toBe("*");
 		// host provided packages must never be bundled
 		expect(pkg.dependencies ?? {}).toEqual({});
+		expect(pkg.optionalDependencies).toEqual({ "pi-skills-defer-model": "0.1.0" });
 	});
 
-	it("can be loaded by pi from an unpacked tarball", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
-		const tarball = packInto(directory);
-		const extractDirectory = mkdtempSync(join(tmpdir(), "pi-skills-defer-extract-"));
-		execFileSync("tar", ["-xzf", tarball, "-C", extractDirectory]);
+	it("installs into a clean project and loads from node_modules", async () => {
+		const packDirectory = mkdtempSync(join(tmpdir(), "pi-skills-defer-pack-"));
+		const tarball = packInto(packDirectory);
 
-		const packageDirectory = join(extractDirectory, "package");
+		const consumer = mkdtempSync(join(tmpdir(), "pi-skills-defer-consumer-"));
+		execFileSync("bun", ["init", "-y"], { cwd: consumer, stdio: "pipe" });
+		execFileSync("bun", ["add", tarball], { cwd: consumer, stdio: "pipe" });
+
+		const packageDirectory = join(consumer, "node_modules", "pi-skills-defer");
 		expect(existsSync(join(packageDirectory, "src", "index.ts"))).toBe(true);
 
 		const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-agent-"));
-		const loaded = await discoverAndLoadExtensions([packageDirectory], projectRoot, agentDir);
+		// The working directory is the consumer project, not the repository, so
+		// the package cannot borrow the project's own dependency resolution.
+		const loaded = await discoverAndLoadExtensions([packageDirectory], consumer, agentDir);
 		expect(loaded.errors).toEqual([]);
 		expect(loaded.extensions.length).toBe(1);
-	}, 60_000);
+	}, 120_000);
 });
