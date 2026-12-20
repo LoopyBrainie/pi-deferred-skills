@@ -2,7 +2,22 @@
   "name": "pi-skills-defer-model",
   "version": "0.1.0",
   "description": "Offline Model2Vec model assets for pi-skills-defer semantic trigger supplements.",
+  "keywords": [
+    "pi-skills-defer",
+    "model2vec",
+    "embeddings",
+    "offline"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LoopyBrainie/pi-deferred-skills.git",
+    "directory": "model-package"
+  },
+  "homepage": "https://github.com/LoopyBrainie/pi-deferred-skills/tree/main/model-package#readme",
+  "bugs": {
+    "url": "https://github.com/LoopyBrainie/pi-deferred-skills/issues"
+  },
   "type": "module",
   "exports": {
     "./manifest.json": "./manifest.json"
