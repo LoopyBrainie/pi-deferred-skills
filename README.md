@@ -1,6 +1,4 @@
-# pi-skills-defer Blueprint
-
-## System Overview
+# pi-skills-defer
 
 Keep most of your pi skills out of the system prompt until they matter.
 
@@ -20,85 +18,18 @@ The prompt stays cache-friendly: as long as the split does not change, the
 rendered section is byte-identical between runs, so pi's section diff produces
 no patch and the provider's prefix cache stays warm.
 
-## Subdirectories & System Boundaries
-
-- [src](./src/README.md) — extension runtime: `index.ts` stateful orchestrator
-  plus pure modules for classification, rendering, search, trigger pipeline,
-  availability updates, semantic matching, persistence, UI and commands.
-- [model-package](./model-package/README.md) — optional
-  `pi-skills-defer-model` package (manifest, license and README; assets are
-  built, not committed):
-  - [scripts](./model-package/scripts/README.md) — `prepare-assets.mjs` asset
-    builder (`--out`, `--assets-only`, `--manifest`, `--cache`).
-- [test](./test/README.md) — test strategy, per-file responsibilities and
-  manual acceptance checklist; [behavior](./test/behavior/README.md) documents
-  the clean-container behavior suite, semantic evaluation and Anthropic payload
-  experiment.
-- [pi-skills-defer-设计.md](./pi-skills-defer-设计.md) — authoritative design
-  document (host behavior facts, event wiring, contracts, review history).
-
-## Global Invariants
-
-- Skill tiers change only at cache epochs (`session_start`,
-  `session_compact`, pin changes, structural skill-set fingerprint changes).
-  `classify()` is deterministic and both tiers render in pi's discovery order,
-  keeping the default-tier section byte-identical to pi rendering the same
-  subset.
-- `separate` mode writes only the owned `pi_skills_deferred` section;
-  `takeover` validates pi's exact renderer header/anchors, writes only a free
-  `sections.skills` slot, never deletes another extension's section, and fails
-  open to `separate` with a one-time warning.
-- One extension instance is either ready or permanently in passthrough until
-  `/reload` creates a fresh instance; writes from `/skills` update the
-  instance-level `effectivePolicy` but do not activate it in place.
-- Persistence is additive across concurrent sessions under an exclusive
-  `pid:token` lock (published by `linkSync`, ownership checked on cleanup,
-  5 s timeout); usage counts add, timestamps merge monotonically, pins are
-  last-writer-wins by `updatedAtMs`, and config write-back preserves unknown
-  fields while refusing corrupt or foreign-versioned files.
-- Automatic `<system-availability-update>` pushes run only for user messages,
-  rebuild both full and name-only dedupe sets from
-  `buildSessionProjection()` each turn, cap full slots with
-  `updateFullSkillCount` (semantic supplements at most 1 full slot), and let
-  name-only entries upgrade to full later.
-- Request-time system mapping applies only to this extension's own
-  `pi-skills-defer-availability` custom messages when the model declares
-  `compat.supportsMidConvoSystemMessages === true` and its API is in the
-  verified whitelist (`openai-completions`, `openai-responses`); it still runs
-  during passthrough.
-- Diagnostics and non-UI command output always go to stderr, never stdout.
-- Fail-soft covers corrupt config/store reads and availability-update
-  evaluation; persistence failures must surface to the command layer.
-- Semantic matching is optional (`semanticEnabled`, default `true`); an
-  explicit `modelDir` is authoritative and never falls back to the package
-  model, failed assets degrade to lexical search with one diagnostic per
-  instance, and missing package with no `modelDir` is silent.
-
-## Global Side Effects
-
-- Runtime state is persisted outside the package in
-  `getAgentDir()/pi-skills-defer/`: `config.json`, `data.json`,
-  `data.json.lock` (plus atomic temp files). Package updates never touch user
-  data.
-- stderr diagnostics (`[pi-skills-defer] ...`); no stdout writes from the
-  extension. `skills_search`, `/skills`, pi events and request construction
-  (`context_with_system`) are registered with the pi host.
-- Optional model assets are resolved from an explicit `modelDir` or the
-  installed `pi-skills-defer-model` package; no network access at runtime.
-- The `model-package/scripts/prepare-assets.mjs` build script is the only
-  component that performs network downloads (Hugging Face) and filesystem
-  builds; assets are not committed.
-
-## System Verification
-
-- Run: `bun run test`
-- Type check: `bun run typecheck`
-- Packaging: `bun pm pack` (verified by `test/packaging.test.ts`)
-
 ## Install
 
+From npm:
+
 ```bash
-pi install npm:pi-skills-defer
+pi install npm:pi-skills-defer@alpha
+```
+
+Or from git (pinned tag):
+
+```bash
+pi install git:github.com/LoopyBrainie/pi-deferred-skills@v0.1.0-alpha
 ```
 
 Then restart pi, or run `/reload`.
@@ -128,7 +59,7 @@ Without the package (and without `modelDir`) the extension silently uses
 lexical matching only. For an offline or custom location, prepare a directory
 with `manifest.json`, `vocab.bin` and `model.safetensors` using
 `model-package/scripts/prepare-assets.mjs` (see
-[`model-package/README.md`](model-package/README.md)) and set `modelDir`. An
+[`model-package/README.md`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/model-package/README.md)) and set `modelDir`. An
 explicit `modelDir` is authoritative: if it fails validation, the extension
 warns once and falls back to lexical matching instead of trying the package.
 
@@ -386,7 +317,7 @@ below are the defaults.
 | `semanticThreshold` | Minimum semantic cosine similarity for a clause's top-1 candidate; default `0.6`, clamped to `[0, 1]`. A top-1 must also lead top-2 by `0.05` when top-2 exists. |
 
 Parsing, clamping, and fallback rules for these fields follow the contract in
-[`pi-skills-defer-设计.md`](./pi-skills-defer-设计.md) §4.7; the `skills_search`
+[`pi-skills-defer-设计.md`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/pi-skills-defer-设计.md) §4.7; the `skills_search`
 `limit` bounds belong to the tool contract in §4.3.
 
 Writing `newSkillDefaultPin` preserves other fields and unknown keys in
@@ -441,7 +372,78 @@ trigger `go` does not fire on the word `goal`, while CJK phrases match as
 substrings. `triggers` and `aliases` are read from the skill file directly; pi
 itself ignores them.
 
-## Development
+## Architecture & Development
+
+### Subdirectories & System Boundaries
+
+- [src](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/src/README.md) — extension runtime: `index.ts` stateful orchestrator
+  plus pure modules for classification, rendering, search, trigger pipeline,
+  availability updates, semantic matching, persistence, UI and commands.
+- [model-package](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/model-package/README.md) — optional
+  `pi-skills-defer-model` package (manifest, license and README; assets are
+  built, not committed):
+  - [scripts](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/model-package/scripts/README.md) — `prepare-assets.mjs` asset
+    builder (`--out`, `--assets-only`, `--manifest`, `--cache`).
+- [test](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/README.md) — test strategy, per-file responsibilities and
+  manual acceptance checklist; [behavior](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/behavior/README.md) documents
+  the clean-container behavior suite, semantic evaluation and Anthropic payload
+  experiment.
+- [pi-skills-defer-设计.md](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/pi-skills-defer-设计.md) — authoritative design
+  document (host behavior facts, event wiring, contracts, review history).
+
+### Global Invariants
+
+- Skill tiers change only at cache epochs (`session_start`,
+  `session_compact`, pin changes, structural skill-set fingerprint changes).
+  `classify()` is deterministic and both tiers render in pi's discovery order,
+  keeping the default-tier section byte-identical to pi rendering the same
+  subset.
+- `separate` mode writes only the owned `pi_skills_deferred` section;
+  `takeover` validates pi's exact renderer header/anchors, writes only a free
+  `sections.skills` slot, never deletes another extension's section, and fails
+  open to `separate` with a one-time warning.
+- One extension instance is either ready or permanently in passthrough until
+  `/reload` creates a fresh instance; writes from `/skills` update the
+  instance-level `effectivePolicy` but do not activate it in place.
+- Persistence is additive across concurrent sessions under an exclusive
+  `pid:token` lock (published by `linkSync`, ownership checked on cleanup,
+  5 s timeout); usage counts add, timestamps merge monotonically, pins are
+  last-writer-wins by `updatedAtMs`, and config write-back preserves unknown
+  fields while refusing corrupt or foreign-versioned files.
+- Automatic `<system-availability-update>` pushes run only for user messages,
+  rebuild both full and name-only dedupe sets from
+  `buildSessionProjection()` each turn, cap full slots with
+  `updateFullSkillCount` (semantic supplements at most 1 full slot), and let
+  name-only entries upgrade to full later.
+- Request-time system mapping applies only to this extension's own
+  `pi-skills-defer-availability` custom messages when the model declares
+  `compat.supportsMidConvoSystemMessages === true` and its API is in the
+  verified whitelist (`openai-completions`, `openai-responses`); it still runs
+  during passthrough.
+- Diagnostics and non-UI command output always go to stderr, never stdout.
+- Fail-soft covers corrupt config/store reads and availability-update
+  evaluation; persistence failures must surface to the command layer.
+- Semantic matching is optional (`semanticEnabled`, default `true`); an
+  explicit `modelDir` is authoritative and never falls back to the package
+  model, failed assets degrade to lexical search with one diagnostic per
+  instance, and missing package with no `modelDir` is silent.
+
+### Global Side Effects
+
+- Runtime state is persisted outside the package in
+  `getAgentDir()/pi-skills-defer/`: `config.json`, `data.json`,
+  `data.json.lock` (plus atomic temp files). Package updates never touch user
+  data.
+- stderr diagnostics (`[pi-skills-defer] ...`); no stdout writes from the
+  extension. `skills_search`, `/skills`, pi events and request construction
+  (`context_with_system`) are registered with the pi host.
+- Optional model assets are resolved from an explicit `modelDir` or the
+  installed `pi-skills-defer-model` package; no network access at runtime.
+- The `model-package/scripts/prepare-assets.mjs` build script is the only
+  component that performs network downloads (Hugging Face) and filesystem
+  builds; assets are not committed.
+
+### Commands
 
 ```bash
 bun install
@@ -455,7 +457,7 @@ prompt builder, drives the extension through pi's real extension loader and
 event lifecycle, and packs the tarball to verify what would actually ship.
 
 Clean-container behavior tests compare real pi provider requests with and
-without the plugin under Podman; see [`test/behavior/README.md`](test/behavior/README.md).
+without the plugin under Podman; see [`test/behavior/README.md`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/behavior/README.md).
 
 ## License
 
