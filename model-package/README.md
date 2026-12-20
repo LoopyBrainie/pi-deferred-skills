@@ -21,7 +21,7 @@ validation. There is no network access at runtime.
 
 ## Subdirectories & Boundaries
 
-- [scripts](./scripts/README.md) — `prepare-assets.mjs`: zero-dependency asset
+- [scripts](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/model-package/scripts/README.md) — `prepare-assets.mjs`: zero-dependency asset
   builder that downloads the pinned revision, validates assets against
   `manifest.json`, compiles `vocab.bin`, and writes the model package.
 
