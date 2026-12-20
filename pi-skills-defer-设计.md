@@ -300,7 +300,7 @@ epoch 之外，**渲染每轮都做**（输入是活的技能列表 + 固定的�
 | 参数 | 类型 | 说明 |
 |---|---|---|
 | `query` | string | 自然语言描述的技能需求（如 "extract tables from a pdf"） |
-| `limit` | number? | 返回条数，默认 3，上限 8 |
+| `limit` | number? | 返回条数，默认 `maxSearchResults`（默认 3）；钳制为 `Math.min(maxSearchResultsHardLimit, Math.max(1, Math.trunc(requested)))`，因此上限默认 8、下限 1（`0` 或负数仍返回 1 条结果） |
 
 行为：
 1. 仅检索 **deferred** 技能（default 技能的描述已在目录里，无需重复检索）。
@@ -457,7 +457,7 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 }
 ```
 
-`newSkillDefaultPin` 仅接受 `auto` / `default` / `deferred`，缺失、非法、文件损坏或版本不符时解析为 `null`（未配置默认策略）。`updateFullSkillCount` 默认 `3`，表示一次 `<system-availability-update>` 的完整描述名额上限；`0` 表示不分配完整名额（未发送、未列出的命中全部以 name-only 列出）。解析复用 `readNonNegativeInt`：有限负数截断为 `0`，小数截断，非数字或非有限值回退 `3`；损坏或版本不符时随整体配置回退默认值。`semanticEnabled` 用 `readBoolean` 解析，默认 `true`；为 `false` 时跳过语义模型加载/查询，但保留词法触发流水线。`modelDir` 仅保留非空字符串的 trim 值，否则 `null`（默认）；显式设置后为权威路径，失败告警并降级词法，不回退包模型。`semanticThreshold` 用 `readNumber` 后裁剪到 `[0, 1]`，默认 `0.6`。`/skills setting` 与引导通过 `writeNewSkillDefaultPin(path, value)` 写回：读取原始 JSON 对象（保留未知字段与 version 缺省状态），只更新目标字段，以 2 空格缩进 + 尾随换行经 `writeFileAtomic` 原子替换（同目录临时文件 + `renameSync`，失败清理临时文件）；文件不存在时创建 `{ "version": 1, "newSkillDefaultPin": value }`（递归创建父目录）；损坏/非对象/版本不符时拒绝且绝不覆盖，并抛出精确错误文本（`Could not read config.json: ...`、`config.json is not valid JSON: ...`、`config.json must contain a JSON object.`、`Unsupported config.json version: ... Expected version 1.`、`Could not write config.json: ...`）。配置写回没有额外跨进程锁（低频显式操作，最后写入为准），且不修改工厂期内存 `config`：命令侧用实例级 `effectivePolicy` 判定是否完成，运行时生效仍要求 `/reload` 新建实例。
+`newSkillDefaultPin` 仅接受 `auto` / `default` / `deferred`，缺失、非法、文件损坏或版本不符时解析为 `null`（未配置默认策略）。配置解析由 `resolveConfig` 统一钳制与回退：`defaultSkillCount` 经 `readNonNegativeInt`（有限负值截断为 `0`，小数截断，非数字或非有限值回退默认值 `8`）；`triggerThreshold` 裁剪到 `[0, 1]`（非数字或非有限值回退 `0.6`）；`maxSearchResults` 经 `readPositiveInt`（小数截断；截断后不大于 0、非数字或非有限值回退 `3`）后钳制到 `maxSearchResultsHardLimit`（缺省 `8`）。`updateFullSkillCount` 默认 `3`，表示一次 `<system-availability-update>` 的完整描述名额上限；`0` 表示不分配完整名额（未发送、未列出的命中全部以 name-only 列出）。解析复用 `readNonNegativeInt`：有限负数截断为 `0`，小数截断，非数字或非有限值回退 `3`；损坏或版本不符时随整体配置回退默认值。`semanticEnabled` 用 `readBoolean` 解析，默认 `true`；为 `false` 时跳过语义模型加载/查询，但保留词法触发流水线。`modelDir` 仅保留非空字符串的 trim 值，否则 `null`（默认）；显式设置后为权威路径，失败告警并降级词法，不回退包模型。`semanticThreshold` 用 `readNumber` 后裁剪到 `[0, 1]`，默认 `0.6`。`/skills setting` 与引导通过 `writeNewSkillDefaultPin(path, value)` 写回：读取原始 JSON 对象（保留未知字段与 version 缺省状态），只更新目标字段，以 2 空格缩进 + 尾随换行经 `writeFileAtomic` 原子替换（同目录临时文件 + `renameSync`，失败清理临时文件）；文件不存在时创建 `{ "version": 1, "newSkillDefaultPin": value }`（递归创建父目录）；损坏/非对象/版本不符时拒绝且绝不覆盖，并抛出精确错误文本（`Could not read config.json: ...`、`config.json is not valid JSON: ...`、`config.json must contain a JSON object.`、`Unsupported config.json version: ... Expected version 1.`、`Could not write config.json: ...`）。配置写回没有额外跨进程锁（低频显式操作，最后写入为准），且不修改工厂期内存 `config`：命令侧用实例级 `effectivePolicy` 判定是否完成，运行时生效仍要求 `/reload` 新建实例。
 
 `writeStore` 与配置写回共用 `src/atomic.ts` 的 `writeFileAtomic`（目录递归创建、同目录临时文件、`renameSync` 原子替换、失败清理临时文件）。
 
@@ -500,7 +500,7 @@ pin 按 `updatedAtMs` **后写覆盖**；批量写入（引导/策略应用）�
 - name-only 不设总数上限，按名称去重；进入完整名额后升级为完整描述；已发送集合每轮从会话投影重建。
 - 显式重复调用 `skills_search` 可再次返回完整描述（工具契约不变），其结果计入后续自动推送去重。
 - 无匹配、全部已发送/已列出、空白查询或无 reader 时不返回 message、不写会话条目。
-- 冷启动：`ensureSearchIndex()` 按 epoch 缓存，每个 epoch 首次推送评估同步读取全部 deferred 技能的 `SKILL.md` 解析 triggers（单文件读取/解析异常降级 `triggers = []`，当前 `src/index.ts:227-231`；整体推送另包 `try/catch`）；measurement 见 §8.1 与 §10 第十轮。
+- 冷启动：`ensureSearchIndex()` 按 epoch 缓存，每个 epoch 首次推送评估同步读取全部 deferred 技能的 `SKILL.md` 解析 triggers（单文件读取/解析异常降级 `triggers = []`；实现位于 `ensureSearchIndex()` 中对 `extractTriggers` 的读取与 `try/catch`；整体推送另包 `try/catch`）；measurement 见 §8.1 与 §10 第十轮。
 
 ---
 

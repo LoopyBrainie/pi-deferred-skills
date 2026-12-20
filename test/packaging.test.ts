@@ -33,6 +33,7 @@ describe("packaging", () => {
 			"package/LICENSE",
 			"package/README.md",
 			"package/package.json",
+			"package/src/README.md",
 			"package/src/apply.ts",
 			"package/src/atomic.ts",
 			"package/src/catalog.ts",

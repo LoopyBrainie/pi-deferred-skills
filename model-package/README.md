@@ -1,5 +1,7 @@
 # pi-skills-defer-model
 
+## Overview
+
 Optional offline model assets for `pi-skills-defer`'s semantic trigger
 supplement.
 
@@ -16,6 +18,12 @@ The package carries the fixed revision
 file sizes and SHA-256 hashes. `pi-skills-defer` validates it at load time and
 falls back to lexical search when the package is absent or any asset fails
 validation. There is no network access at runtime.
+
+## Subdirectories & Boundaries
+
+- [scripts](./scripts/README.md) — `prepare-assets.mjs`: zero-dependency asset
+  builder that downloads the pinned revision, validates assets against
+  `manifest.json`, compiles `vocab.bin`, and writes the model package.
 
 ## Install
 
@@ -61,8 +69,9 @@ node model-package/scripts/prepare-assets.mjs --out model-package/dist
 The script downloads the fixed revision from Hugging Face, verifies the
 safetensors header and SHA-256 digests against `manifest.json`, compiles
 `vocab.bin`, verifies its digest, and writes the package files. Use
-`--cache <dir>` to reuse already downloaded `tokenizer.json` and
-`model.safetensors` files.
+`--manifest <path>` to use an alternate manifest file (defaults to
+`model-package/manifest.json`), and `--cache <dir>` to reuse already downloaded
+`tokenizer.json` and `model.safetensors` files.
 
 ## License
 

@@ -1,4 +1,6 @@
-# pi-skills-defer
+# pi-skills-defer Blueprint
+
+## System Overview
 
 Keep most of your pi skills out of the system prompt until they matter.
 
@@ -17,6 +19,81 @@ text you mostly never use. `pi-skills-defer` splits the catalog in two:
 The prompt stays cache-friendly: as long as the split does not change, the
 rendered section is byte-identical between runs, so pi's section diff produces
 no patch and the provider's prefix cache stays warm.
+
+## Subdirectories & System Boundaries
+
+- [src](./src/README.md) — extension runtime: `index.ts` stateful orchestrator
+  plus pure modules for classification, rendering, search, trigger pipeline,
+  availability updates, semantic matching, persistence, UI and commands.
+- [model-package](./model-package/README.md) — optional
+  `pi-skills-defer-model` package (manifest, license and README; assets are
+  built, not committed):
+  - [scripts](./model-package/scripts/README.md) — `prepare-assets.mjs` asset
+    builder (`--out`, `--assets-only`, `--manifest`, `--cache`).
+- [test](./test/README.md) — test strategy, per-file responsibilities and
+  manual acceptance checklist; [behavior](./test/behavior/README.md) documents
+  the clean-container behavior suite, semantic evaluation and Anthropic payload
+  experiment.
+- [pi-skills-defer-设计.md](./pi-skills-defer-设计.md) — authoritative design
+  document (host behavior facts, event wiring, contracts, review history).
+
+## Global Invariants
+
+- Skill tiers change only at cache epochs (`session_start`,
+  `session_compact`, pin changes, structural skill-set fingerprint changes).
+  `classify()` is deterministic and both tiers render in pi's discovery order,
+  keeping the default-tier section byte-identical to pi rendering the same
+  subset.
+- `separate` mode writes only the owned `pi_skills_deferred` section;
+  `takeover` validates pi's exact renderer header/anchors, writes only a free
+  `sections.skills` slot, never deletes another extension's section, and fails
+  open to `separate` with a one-time warning.
+- One extension instance is either ready or permanently in passthrough until
+  `/reload` creates a fresh instance; writes from `/skills` update the
+  instance-level `effectivePolicy` but do not activate it in place.
+- Persistence is additive across concurrent sessions under an exclusive
+  `pid:token` lock (published by `linkSync`, ownership checked on cleanup,
+  5 s timeout); usage counts add, timestamps merge monotonically, pins are
+  last-writer-wins by `updatedAtMs`, and config write-back preserves unknown
+  fields while refusing corrupt or foreign-versioned files.
+- Automatic `<system-availability-update>` pushes run only for user messages,
+  rebuild both full and name-only dedupe sets from
+  `buildSessionProjection()` each turn, cap full slots with
+  `updateFullSkillCount` (semantic supplements at most 1 full slot), and let
+  name-only entries upgrade to full later.
+- Request-time system mapping applies only to this extension's own
+  `pi-skills-defer-availability` custom messages when the model declares
+  `compat.supportsMidConvoSystemMessages === true` and its API is in the
+  verified whitelist (`openai-completions`, `openai-responses`); it still runs
+  during passthrough.
+- Diagnostics and non-UI command output always go to stderr, never stdout.
+- Fail-soft covers corrupt config/store reads and availability-update
+  evaluation; persistence failures must surface to the command layer.
+- Semantic matching is optional (`semanticEnabled`, default `true`); an
+  explicit `modelDir` is authoritative and never falls back to the package
+  model, failed assets degrade to lexical search with one diagnostic per
+  instance, and missing package with no `modelDir` is silent.
+
+## Global Side Effects
+
+- Runtime state is persisted outside the package in
+  `getAgentDir()/pi-skills-defer/`: `config.json`, `data.json`,
+  `data.json.lock` (plus atomic temp files). Package updates never touch user
+  data.
+- stderr diagnostics (`[pi-skills-defer] ...`); no stdout writes from the
+  extension. `skills_search`, `/skills`, pi events and request construction
+  (`context_with_system`) are registered with the pi host.
+- Optional model assets are resolved from an explicit `modelDir` or the
+  installed `pi-skills-defer-model` package; no network access at runtime.
+- The `model-package/scripts/prepare-assets.mjs` build script is the only
+  component that performs network downloads (Hugging Face) and filesystem
+  builds; assets are not committed.
+
+## System Verification
+
+- Run: `bun run test`
+- Type check: `bun run typecheck`
+- Packaging: `bun pm pack` (verified by `test/packaging.test.ts`)
 
 ## Install
 
@@ -203,8 +280,8 @@ Semantic diagnostics are written once per extension instance on stderr:
 
 - an explicit `modelDir` that fails, or a package that is present but invalid,
   warns once with `semantic model unavailable (<reason>); falling back to lexical search`
-  and continues lexically; a package-source failure never substitutes for an
-  explicit `modelDir`;
+  (appending `: <detail>` when a detail message is available) and continues
+  lexically; a package-source failure never substitutes for an explicit `modelDir`;
 - a missing package with no `modelDir` is silent;
 - `semanticEnabled: false` emits no semantic diagnostics.
 
@@ -295,18 +372,22 @@ below are the defaults.
 |---|---|
 | `enabled` | Master switch. When false the extension is completely silent. |
 | `renderMode` | `separate` (default) or `takeover`. See below. |
-| `defaultSkillCount` | How many skills keep their description. Explicit default pins always stay and occupy slots; `0` defers every `auto` skill. |
+| `defaultSkillCount` | How many skills keep their description. Explicit default pins always stay and occupy slots; `0` defers every `auto` skill. Finite negative values are clamped to `0`; fractional values are truncated; non-numeric or non-finite values fall back to `8`. |
 | `protectionDays` | How long a never-used skill is protected. |
 | `halfLifeDays` | Half-life of the usage decay. |
-| `triggerThreshold` | Minimum relevance for a `skills_search` hit. Lower finds more. |
-| `maxSearchResults` | Default number of search hits. |
-| `maxSearchResultsHardLimit` | Upper bound on search hits. |
+| `triggerThreshold` | Minimum relevance for a `skills_search` hit. Lower finds more. Values are clamped to `[0, 1]`; non-numeric or non-finite values fall back to `0.6`. |
+| `maxSearchResults` | Default number of search hits; clamped to `maxSearchResultsHardLimit`. Values are truncated to integers; values that truncate to `0` or below, or are non-numeric or non-finite, fall back to `3`. |
+| `maxSearchResultsHardLimit` | Upper bound on search hits; defaults to `8`. Values are truncated to integers; values that truncate to `0` or below, or are non-numeric or non-finite, fall back to `8`. |
 | `queryMaxChars` | Characters taken from a search query. |
 | `newSkillDefaultPin` | Default pin for newly discovered skills: `auto`, `default`, `deferred`, or `null` when not configured yet. |
 | `updateFullSkillCount` | Maximum full descriptions in one automatic update; default `3`. `0` sends no full descriptions and lists all matching unsent skills by name only. Finite negative values are clamped to `0`; non-numeric or non-finite values fall back to `3`. |
 | `semanticEnabled` | Enable the optional semantic supplement (default `true`). When `false`, the model is never loaded or queried and no semantic diagnostics are emitted; the lexical pipeline remains active. |
 | `modelDir` | Directory containing `manifest.json`, `vocab.bin` and `model.safetensors` for the optional semantic model. Relative paths resolve against the session working directory. When set, it is authoritative: validation failure warns once and degrades to lexical only (no package fallback). `null` (default) uses the installed `pi-skills-defer-model` package when present. |
 | `semanticThreshold` | Minimum semantic cosine similarity for a clause's top-1 candidate; default `0.6`, clamped to `[0, 1]`. A top-1 must also lead top-2 by `0.05` when top-2 exists. |
+
+Parsing, clamping, and fallback rules for these fields follow the contract in
+[`pi-skills-defer-设计.md`](./pi-skills-defer-设计.md) §4.7; the `skills_search`
+`limit` bounds belong to the tool contract in §4.3.
 
 Writing `newSkillDefaultPin` preserves other fields and unknown keys in
 `config.json`; a corrupt or foreign-versioned file is never overwritten. The
