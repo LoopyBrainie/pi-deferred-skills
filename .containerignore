@@ -1,0 +1,7 @@
+node_modules
+.git
+.codegraph
+coverage
+*.tsbuildinfo
+model-package/dist
+test/behavior/artifacts

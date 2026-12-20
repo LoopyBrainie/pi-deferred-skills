@@ -1,0 +1,17 @@
+{
+  "name": "pi-skills-defer-model",
+  "version": "0.1.0",
+  "description": "Offline Model2Vec model assets for pi-skills-defer semantic trigger supplements.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./manifest.json": "./manifest.json"
+  },
+  "files": [
+    "manifest.json",
+    "vocab.bin",
+    "model.safetensors",
+    "README.md",
+    "LICENSE"
+  ]
+}

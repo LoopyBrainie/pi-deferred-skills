@@ -1,14 +1,28 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import {
+	ExtensionRunner,
+	SessionManager,
+	convertToLlm,
+	createExtensionRuntime,
+	createSyntheticSourceInfo,
+	discoverAndLoadExtensions,
+} from "@earendil-works/pi-coding-agent";
+import type { Extension, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { applyCatalog } from "../src/apply.ts";
 import { classify } from "../src/catalog.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
-import { buildNotice } from "../src/render.ts";
+import { buildNotice, renderSkillEntry } from "../src/render.ts";
 import { emptyStore } from "../src/store.ts";
 import { renderTakeoverSection } from "../src/takeover.ts";
 import type { SkillInfo } from "../src/types.ts";
+import {
+	AVAILABILITY_UPDATE_TYPE,
+	upgradeAvailabilityMessages,
+} from "../src/update.ts";
 
 /**
  * Contract tests against the real pi package.
@@ -31,8 +45,15 @@ const piSkills = (await import(join(piRoot, "dist/core/skills.js"))) as {
 	formatSkillsForPrompt: (skills: unknown[], fileReadTool?: string) => string;
 };
 
+const piAiText = (await import(
+	join(projectRoot, "node_modules", "@earendil-works", "pi-ai", "dist", "utils", "text.js")
+)) as {
+	renderSystemMessageUpdate: (message: Record<string, unknown>) => string;
+};
+
 const { buildSystemPromptSections, diffSystemPromptSections } = piSystemPrompt;
 const { formatSkillsForPrompt } = piSkills;
+const { renderSystemMessageUpdate } = piAiText;
 
 function skill(name: string, extra: Partial<SkillInfo> = {}): SkillInfo {
 	return {
@@ -240,6 +261,193 @@ describe("contract: the package manifest declares the extension entry point", ()
 			peerDependencies?: Record<string, string>;
 		};
 		expect(pkg.pi?.extensions).toEqual(["./src/index.ts"]);
-		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe(">=1.9.0 <2.0.0");
+		expect(pkg.peerDependencies?.["@earendil-works/pi-coding-agent"]).toBe("*");
+	});
+});
+
+
+describe("contract: availability update messages survive pi's LLM conversion", () => {
+	const updateContent = "<system-availability-update>\nupdate\n</system-availability-update>";
+	const update = {
+		role: "custom",
+		customType: AVAILABILITY_UPDATE_TYPE,
+		content: updateContent,
+		display: false,
+		timestamp: 10,
+	};
+
+	it("convertToLlm turns a custom update into a user text block", () => {
+		const converted = convertToLlm([update as never]);
+		expect(converted).toEqual([
+			{
+				role: "user",
+				content: [{ type: "text", text: updateContent }],
+				timestamp: 10,
+			},
+		]);
+	});
+
+	it("convertToLlm keeps an upgraded system message as system with identical content", () => {
+		const upgraded = upgradeAvailabilityMessages([update], true);
+		expect(upgraded).toBeDefined();
+		const converted = convertToLlm(upgraded as never);
+		expect(converted).toEqual([
+			{ role: "system", content: updateContent, timestamp: 10 },
+		]);
+	});
+
+	it("renderSystemMessageUpdate does not wrap a bare content system message", () => {
+		const bare = { role: "system", content: updateContent, timestamp: 10 };
+		expect(renderSystemMessageUpdate(bare)).toBe(updateContent);
+		expect(renderSystemMessageUpdate(bare)).not.toContain("Updated system prompt section");
+
+		const withSections = {
+			role: "system",
+			content: "BASE",
+			sections: { pi_skills_deferred: "<available_skills></available_skills>" },
+			timestamp: 10,
+		};
+		expect(renderSystemMessageUpdate(withSections)).toContain(
+			'Updated system prompt section "pi_skills_deferred"',
+		);
+	});
+});
+
+describe("contract: context_with_system runs after context handlers and maps own updates", () => {
+	function skill(name: string, extra: Partial<SkillInfo> = {}): SkillInfo {
+		return {
+			name,
+			description: `Description of ${name}`,
+			filePath: `/skills/${name}/SKILL.md`,
+			baseDir: `/skills/${name}`,
+			disableModelInvocation: false,
+			...extra,
+		};
+	}
+
+	it("preserves context edits and the leading system message while mapping at the same index", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "pi-skills-defer-contract-"));
+		mkdirSync(join(agentDir, "pi-skills-defer"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "pi-skills-defer", "config.json"),
+			JSON.stringify({
+				version: 1,
+				enabled: true,
+				renderMode: "separate",
+				newSkillDefaultPin: "auto",
+			}),
+		);
+		writeFileSync(
+			join(agentDir, "pi-skills-defer", "data.json"),
+			JSON.stringify({ version: 1, usage: {}, pins: {} }),
+		);
+
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			const loaded = await discoverAndLoadExtensions([projectRoot], projectRoot, agentDir);
+			expect(loaded.errors).toEqual([]);
+			expect(loaded.extensions.length).toBe(1);
+
+			const synthetic = {
+				path: "/synthetic-context.ts",
+				resolvedPath: "/synthetic-context.ts",
+				sourceInfo: createSyntheticSourceInfo("/synthetic-context.ts", { source: "test" }),
+				handlers: new Map([
+					[
+						"context",
+						[
+							async (event: { messages: Array<Record<string, unknown>> }) => ({
+								messages: event.messages.map((message) =>
+									message.role === "user"
+										? { ...message, content: "MODIFIED_USER" }
+										: message,
+								),
+							}),
+						],
+					],
+				]),
+				tools: new Map(),
+				messageRenderers: new Map(),
+				commands: new Map(),
+				flags: new Map(),
+				shortcuts: new Map(),
+			} as unknown as Extension;
+
+			const model = {
+				api: "openai-completions",
+				compat: { supportsMidConvoSystemMessages: true },
+			};
+			const runner = new ExtensionRunner(
+				[...loaded.extensions, synthetic] as Extension[],
+				createExtensionRuntime(),
+				projectRoot,
+				SessionManager.inMemory(projectRoot),
+				{} as unknown as ModelRegistry,
+			);
+			const noopActions = {
+				sendMessage: () => {},
+				sendUserMessage: () => {},
+				appendEntry: () => {},
+				appendUsage: () => {},
+				setSessionName: () => {},
+				getSessionName: () => undefined,
+				setLabel: () => {},
+				getActiveTools: () => [],
+				getAllTools: () => [],
+				getSettings: () => ({}),
+				setActiveTools: () => {},
+				refreshTools: () => {},
+				getCommands: () => [],
+				setModel: () => false,
+				getThinkingLevel: () => "off",
+				setThinkingLevel: () => {},
+			};
+			const contextActions = {
+				getModel: () => model,
+				getScopedModels: () => [],
+				isIdle: () => true,
+				isProjectTrusted: () => true,
+				getSignal: () => undefined,
+				abort: () => {},
+				hasPendingMessages: () => false,
+				shutdown: () => {},
+				getContextUsage: () => undefined,
+				compact: () => {},
+				getSystemPrompt: () => "",
+			};
+			runner.bindCore(noopActions as never, contextActions as never);
+
+			const updateContent =
+				"<system-availability-update>\nupdate\n</system-availability-update>";
+			const emitted = await runner.emitContext([
+				{ role: "system", content: "LEADING_SYSTEM", timestamp: 1 },
+				{ role: "user", content: "original user", timestamp: 2 },
+				{
+					role: "custom",
+					customType: AVAILABILITY_UPDATE_TYPE,
+					content: updateContent,
+					display: false,
+					timestamp: 3,
+				},
+			] as never);
+
+			expect(emitted).toEqual([
+				{ role: "system", content: "LEADING_SYSTEM", timestamp: 1 },
+				{ role: "user", content: "MODIFIED_USER", timestamp: 2 },
+				{ role: "system", content: updateContent, timestamp: 3 },
+			]);
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		}
+	});
+});
+
+describe("contract: renderSkillEntry matches pi's native entry format", () => {
+	it("renders the same full entry text that pi embeds", () => {
+		const s = skill("alpha");
+		const entry = { name: s.name, description: s.description, location: s.filePath };
+		expect(formatSkillsForPrompt([s], "read")).toContain(renderSkillEntry(entry, true));
 	});
 });
