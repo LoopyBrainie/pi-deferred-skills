@@ -182,7 +182,13 @@ test/behavior/run-with-openrouter.sh \
 
 如果鉴权失败，只报告 HTTP 状态码与退出码，不输出响应体或密钥，也不重试明文回退。2026-12-17 在 pi 1.10.0 + `openrouter/free` 上执行：**3/3 场景通过**，live model 工具链 probe 通过，`report-real.json` `ok: true`（见设计文档 §10 第八轮）。
 
-## 6. 新增/修改测试的约定
+## 6. 发布验证与干预审计（显式运行）
+
+`test/release/` 提供面向发布评估的三组 A/B 对照（Control vs 纯词法 vs 词法+语义）与后处理干预审计账单（上下文瘦身量化、KV-Cache SHA-256 前缀校验、无副作用证明、`Treatment B − Treatment A` 归因与逐轮 Trace）。
+
+该流水线**仅限显式运行**，不纳入开发期 `bun run test` / `tsc --noEmit` / 默认镜像 `CMD`。说明与命令见 [`release/README.md`](release/README.md)。
+
+## 7. 新增/修改测试的约定
 
 1. **测试先行**：先写失败用例（红），再改实现（绿）。
 2. **不改自比断言**：不要写“调用自己的 helper 与自己比较”的测试；行为断言必须对照未修改的 pi 输出或真实请求捕获。

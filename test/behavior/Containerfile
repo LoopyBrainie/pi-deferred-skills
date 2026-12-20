@@ -35,6 +35,7 @@ WORKDIR /opt/pi-skills-defer
 COPY package.json README.md CHANGELOG.md LICENSE ./
 COPY src ./src
 COPY test/behavior ./test/behavior
+COPY test/release ./test/release
 COPY test/fixtures/trigger-eval.json ./test/fixtures/trigger-eval.json
 
 # Configure the package in the image's default agent directory as well, so a
