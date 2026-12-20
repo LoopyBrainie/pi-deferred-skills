@@ -20,7 +20,7 @@ describe("pi-skills-defer-model package metadata", () => {
 			optionalDependencies?: Record<string, string>;
 		};
 		expect(pkg.name).toBe("pi-skills-defer-model");
-		expect(pkg.version).toBe("0.1.0");
+		expect(pkg.version).toBe("0.1.0-alpha");
 		expect(pkg.type).toBe("module");
 		expect(pkg.license).toBe("MIT");
 		expect(pkg.exports).toEqual({
