@@ -71,7 +71,7 @@ describe("packaging", () => {
 		expect(pkg.peerDependencies?.typebox).toBe("*");
 		// host provided packages must never be bundled
 		expect(pkg.dependencies ?? {}).toEqual({});
-		expect(pkg.optionalDependencies).toEqual({ "pi-skills-defer-model": "0.1.0" });
+		expect(pkg.optionalDependencies).toEqual({ "pi-skills-defer-model": "0.1.0-alpha" });
 	});
 
 	it("installs into a clean project and loads from node_modules", async () => {

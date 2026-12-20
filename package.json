@@ -48,7 +48,7 @@
     "typebox": "*"
   },
   "optionalDependencies": {
-    "pi-skills-defer-model": "0.1.0"
+    "pi-skills-defer-model": "0.1.0-alpha"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.9.1",
