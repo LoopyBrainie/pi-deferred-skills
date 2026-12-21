@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
@@ -113,9 +113,9 @@
             <span class="eyebrow-dot"></span>
             <span>01 / TWO-TIER CATALOG &amp; PREFIX CACHE</span>
           </div>
-          <h2 class="scene-title">双层目录拆分，保持前缀缓存字节级稳定</h2>
+          <h2 class="scene-title">Split the Catalog. Keep Prefix Cache Warm.</h2>
           <p class="scene-subtitle">
-            常用技能保留完整描述，其余技能只列名称与路径 —— 无需修改 pi 本身。
+            Active skills keep full descriptions; the rest stay name-and-location only — no pi fork required.
           </p>
         </header>
 
@@ -124,8 +124,8 @@
           <article class="card card-cyan s2-tier-card" id="s2-left">
             <div class="s2-tier-head">
               <div>
-                <div class="s2-tier-title">Default 层（默认 8 席位）</div>
-                <div class="s2-tier-desc">pi 原生渲染，与单独渲染该子集字节完全一致</div>
+                <div class="s2-tier-title">Default Tier (8 Slots)</div>
+                <div class="s2-tier-desc">Rendered natively by pi, byte-identical to that subset</div>
               </div>
               <span class="badge badge-cyan">FULL DESC</span>
             </div>
@@ -140,7 +140,7 @@
 <span class="xml-dim">  &lt;/available_skills&gt;</span>
 <span class="xml-tag">&lt;/skills&gt;</span></div>
             <div class="s2-mode-row">
-              <span>由 pi 宿主直接生成</span>
+              <span>Rendered directly by pi host</span>
               <span class="badge badge-cyan">BYTE-IDENTICAL</span>
             </div>
           </article>
@@ -148,8 +148,8 @@
           <article class="card card-emerald s2-tier-card" id="s2-right">
             <div class="s2-tier-head">
               <div>
-                <div class="s2-tier-title">Deferred 层（其余全部延迟）</div>
-                <div class="s2-tier-desc">仅列名称与路径，省略冗长的 &lt;description&gt;</div>
+                <div class="s2-tier-title">Deferred Tier (Everything Else)</div>
+                <div class="s2-tier-desc">Name and location only — verbose &lt;description&gt; withheld</div>
               </div>
               <span class="badge badge-emerald">NAME ONLY</span>
             </div>
@@ -166,7 +166,7 @@
 <span class="xml-dim">  &lt;/available_skills&gt;</span>
 <span class="xml-tag-green">&lt;/pi_skills_deferred&gt;</span></div>
             <div class="s2-mode-row">
-              <span>支持 <strong style="color: var(--text-primary);">separate</strong>（默认）/ <strong style="color: var(--text-primary);">takeover</strong> 双模式</span>
+              <span>Supports <strong style="color: var(--text-primary);">separate</strong> (default) &amp; <strong style="color: var(--text-primary);">takeover</strong> modes</span>
               <span class="badge badge-emerald">FAIL-OPEN SAFE</span>
             </div>
           </article>
@@ -176,11 +176,11 @@
         <section class="card s2-cache-card" id="s2-cache" data-beat="cache">
           <div class="s2-cache-head">
             <div style="display: flex; align-items: center; gap: 14px;">
-              <span style="font-size: 24px; font-weight: 700;">Prefix Cache 稳定性保障</span>
-              <span class="badge badge-emerald">0 DIFF · 缓存持续命中</span>
+              <span style="font-size: 24px; font-weight: 700;">Prefix Cache Stability</span>
+              <span class="badge badge-emerald">0 DIFF · CACHE WARM</span>
             </div>
             <span class="mono" style="font-size: 16px; color: var(--text-muted);">
-              split 仅在 Epoch 边界重算
+              Recomputed only at epoch boundaries
             </span>
           </div>
 
@@ -191,7 +191,7 @@
                 <span class="badge badge-cyan">WRITE CACHE</span>
               </div>
               <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
-              <span style="font-size: 16px; color: var(--text-secondary);">写入初始双层目录快照</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Writes initial two-tier catalog</span>
             </div>
 
             <div class="s2-turn-arrow" id="s2-arr-1">→</div>
@@ -202,7 +202,7 @@
                 <span class="badge badge-emerald">CACHE HIT</span>
               </div>
               <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
-              <span style="font-size: 16px; color: var(--text-secondary);">字节完全一致 · 无 patch</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Byte-identical · zero section patch</span>
             </div>
 
             <div class="s2-turn-arrow" id="s2-arr-2">→</div>
@@ -213,16 +213,16 @@
                 <span class="badge badge-emerald">CACHE HIT</span>
               </div>
               <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
-              <span style="font-size: 16px; color: var(--text-secondary);">Provider 前缀缓存保持热态</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Provider prefix cache stays hot</span>
             </div>
           </div>
 
           <div class="s2-epoch-note">
-            <span>重算边界：</span>
+            <span>Epoch boundaries:</span>
             <span class="s2-code-tag">session_start</span>
             <span class="s2-code-tag">session_compact</span>
-            <span class="s2-code-tag">pin 变更</span>
-            <span class="s2-code-tag">技能集合结构变更</span>
+            <span class="s2-code-tag">pin changes</span>
+            <span class="s2-code-tag">structural skill-set change</span>
           </div>
         </section>
       </div>
