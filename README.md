@@ -18,6 +18,10 @@ The prompt stays cache-friendly: as long as the split does not change, the
 rendered section is byte-identical between runs, so pi's section diff produces
 no patch and the provider's prefix cache stays warm.
 
+[![Watch the pi-skills-defer overview video](https://raw.githubusercontent.com/LoopyBrainie/pi-deferred-skills/main/promo-video/renders/pi-skills-defer-promo-poster.jpg)](https://raw.githubusercontent.com/LoopyBrainie/pi-deferred-skills/main/promo-video/renders/pi-skills-defer-promo.mp4)
+
+> [Watch the 66s overview video (4K 60fps 10-bit RGB AV1 MP4)](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/promo-video/renders/pi-skills-defer-promo.mp4) — built with HyperFrames in [`promo-video/`](https://github.com/LoopyBrainie/pi-deferred-skills/tree/main/promo-video).
+
 ## Install
 
 From npm:

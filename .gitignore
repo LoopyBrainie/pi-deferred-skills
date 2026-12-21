@@ -5,3 +5,6 @@ coverage/
 dist/
 model-package/dist/
 test/behavior/artifacts/
+promo-video/.hyperframes/
+promo-video/assets/soundtrack.wav
+promo-video/assets/soundtrack-raw.wav
