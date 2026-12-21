@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
@@ -74,9 +74,9 @@
             <span class="eyebrow-dot"></span>
             <span>04 / BENCHMARKS &amp; RELIABILITY</span>
           </div>
-          <h2 class="scene-title">干净容器实测数据，生产级可靠性保障</h2>
+          <h2 class="scene-title">Verified in Clean Containers. Built for Production.</h2>
           <p class="scene-subtitle">
-            全部指标来自真实 pi CLI（Podman 干净容器）行为验证与 CI 评测，零虚构数据。
+            Every number is measured against real pi CLI runs inside Podman containers and CI evals.
           </p>
         </header>
 
@@ -85,36 +85,36 @@
           <article class="card card-cyan s5-kpi" id="s5-kpi-1">
             <span class="badge badge-cyan" style="width: fit-content;">ECC GLOBAL BENCHMARK</span>
             <div class="s5-kpi-val" style="color: var(--cyan);">331 → 8</div>
-            <div class="s5-kpi-title">323 个技能自动延迟</div>
+            <div class="s5-kpi-title">323 Skills Automatically Deferred</div>
             <div class="s5-kpi-sub">
-              在 331 个 ECC 全局技能中，仅保留默认 8 席位完整描述，其余按需触发或检索。
+              Out of 331 global ECC skills, only 8 default slots stay expanded; the rest load on demand.
             </div>
           </article>
 
           <article class="card card-emerald s5-kpi" id="s5-kpi-2">
             <span class="badge badge-emerald" style="width: fit-content;">SEMANTIC LATENCY</span>
             <div class="s5-kpi-val" style="color: var(--emerald);">0.004 ms</div>
-            <div class="s5-kpi-title">短子句语义编码 p95</div>
+            <div class="s5-kpi-title">Short-Clause Encode p95</div>
             <div class="s5-kpi-sub">
-              p50 0.0016 ms · 后台加载 57.9 ms · 容器 RSS 增量 54.44 MB（预算 ≤ 100 MB）。
+              p50 0.0016 ms · background load 57.9 ms · container RSS delta +54.44 MB (budget ≤ 100 MB).
             </div>
           </article>
 
           <article class="card card-amber s5-kpi" id="s5-kpi-3">
             <span class="badge badge-amber" style="width: fit-content;">TEST COVERAGE</span>
             <div class="s5-kpi-val" style="color: var(--amber);">478 / 478</div>
-            <div class="s5-kpi-title">单元与端到端测试全通过</div>
+            <div class="s5-kpi-title">Unit &amp; E2E Tests Passing</div>
             <div class="s5-kpi-sub">
-              40/40 容器行为场景 · 3/3 严格探针 · 51/51 语义 CI 样本全通过（pi 1.10.0）。
+              40/40 container behavior scenarios · 3/3 strict probes · 51/51 semantic CI samples (pi 1.10.0).
             </div>
           </article>
 
           <article class="card card-cyan s5-kpi" id="s5-kpi-4">
             <span class="badge badge-slate" style="width: fit-content;">OFFLINE &amp; FAIL-SOFT</span>
-            <div class="s5-kpi-val" style="color: var(--text-primary);">0 网络依赖</div>
-            <div class="s5-kpi-title">纯离线运行，静默优雅降级</div>
+            <div class="s5-kpi-val" style="color: var(--text-primary);">0 Network</div>
+            <div class="s5-kpi-title">100% Offline · Silent Fallback</div>
             <div class="s5-kpi-sub">
-              SHA-256 校验模型权重；缺失或无效时自动回退纯词法触发，绝不阻断对话。
+              SHA-256 verified weights; missing or invalid assets fall back cleanly to lexical matching.
             </div>
           </article>
         </section>
@@ -123,26 +123,26 @@
         <section class="s5-guarantees" id="s5-guarantees" data-beat="guarantees">
           <div class="card s5-pill-card" id="s5-g-1">
             <span class="badge badge-cyan" style="width: fit-content;">CONCURRENCY</span>
-            <div class="s5-pill-title">多会话并发锁</div>
-            <div class="s5-pill-desc">pid:token linkSync 独占锁<br />增量合并计数不互相覆盖</div>
+            <div class="s5-pill-title">Exclusive File Lock</div>
+            <div class="s5-pill-desc">pid:token linkSync lock<br />additive cross-session merge</div>
           </div>
 
           <div class="card s5-pill-card" id="s5-g-2">
             <span class="badge badge-emerald" style="width: fit-content;">PERSISTENCE</span>
-            <div class="s5-pill-title">原子持久化写入</div>
-            <div class="s5-pill-desc">~/.pi/agent/pi-skills-defer/<br />升级插件永不丢失配置</div>
+            <div class="s5-pill-title">Atomic Data Writes</div>
+            <div class="s5-pill-desc">~/.pi/agent/pi-skills-defer/<br />safe across package upgrades</div>
           </div>
 
           <div class="card s5-pill-card" id="s5-g-3">
             <span class="badge badge-amber" style="width: fit-content;">ZERO BUILD</span>
-            <div class="s5-pill-title">零编译直连 jiti</div>
-            <div class="s5-pill-desc">peerDependencies: "*"<br />兼容 pi 1.9.1 / 1.10.0</div>
+            <div class="s5-pill-title">Direct jiti Load</div>
+            <div class="s5-pill-desc">peerDependencies: &quot;*&quot;<br />tested on pi 1.9.1 &amp; 1.10.0</div>
           </div>
 
           <div class="card s5-pill-card" id="s5-g-4">
             <span class="badge badge-slate" style="width: fit-content;">PROTOCOL</span>
-            <div class="s5-pill-title">system 角色升级</div>
-            <div class="s5-pill-desc">支持 openai-completions<br />与 openai-responses 协议</div>
+            <div class="s5-pill-title">System Role Upgrade</div>
+            <div class="s5-pill-desc">Maps custom → system on<br />openai-completions &amp; responses</div>
           </div>
         </section>
       </div>

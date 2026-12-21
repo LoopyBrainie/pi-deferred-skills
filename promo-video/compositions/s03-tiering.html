@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
@@ -182,9 +182,9 @@
             <span class="eyebrow-dot"></span>
             <span>02 / SMART TIERING &amp; /skills TUI</span>
           </div>
-          <h2 class="scene-title">三重信号决定分层，随时用 /skills 精细掌控</h2>
+          <h2 class="scene-title">Three Signals Drive Tiering. /skills Gives Full Control.</h2>
           <p class="scene-subtitle">
-            默认槽位自动跟随你的真实使用习惯，而显式引脚永远拥有最高优先级。
+            Automatic slots follow real usage, while explicit pins always win.
           </p>
         </header>
 
@@ -192,32 +192,32 @@
         <section class="s3-signals" data-beat="signals">
           <article class="card card-cyan s3-sig-card" id="s3-sig-1">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span class="s3-sig-title">1. 显式引脚 (Pins)</span>
-              <span class="badge badge-cyan">永远优先</span>
+              <span class="s3-sig-title">1. Explicit Pins</span>
+              <span class="badge badge-cyan">ALWAYS WINS</span>
             </div>
             <div class="s3-pin-list">
               <div class="s3-pin-row">
                 <span class="mono" style="color: var(--cyan);">default</span>
-                <span>始终保留完整描述</span>
+                <span>Always keeps full description</span>
               </div>
               <div class="s3-pin-row">
                 <span class="mono" style="color: var(--amber);">auto</span>
-                <span>按使用分自动竞争槽位</span>
+                <span>Competes for slots by score</span>
               </div>
               <div class="s3-pin-row">
                 <span class="mono" style="color: var(--emerald);">deferred</span>
-                <span>始终仅列名称与路径</span>
+                <span>Always name and location only</span>
               </div>
             </div>
             <span class="mono" style="font-size: 14px; color: var(--text-muted); margin-top: auto;">
-              持久化于 data.json · 自动结果不写回 pin
+              Stored in data.json · auto tiers never overwrite pins
             </span>
           </article>
 
           <article class="card card-amber s3-sig-card" id="s3-sig-2">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span class="s3-sig-title">2. 使用频率衰减</span>
-              <span class="badge badge-amber">30 天半衰期</span>
+              <span class="s3-sig-title">2. Usage Decay</span>
+              <span class="badge badge-amber">30d HALF-LIFE</span>
             </div>
             <svg viewBox="0 0 420 120" style="width: 100%; height: 118px;" aria-label="Exponential decay curve">
               <line x1="20" y1="98" x2="400" y2="98" stroke="rgba(148,163,184,0.28)" stroke-width="2" />
@@ -239,24 +239,24 @@
               <text x="355" y="116" fill="#94a3b8" font-family="JetBrains Mono, Noto Sans SC, monospace" font-size="13">90d</text>
             </svg>
             <div class="s3-sig-body" style="font-size: 16px;">
-              每次 <span class="mono" style="color: var(--text-primary);">read</span> 读取 SKILL.md 自动计分，高频常用技能自然上浮。
+              Every <span class="mono" style="color: var(--text-primary);">read</span> of SKILL.md increments usage so active skills rise naturally.
             </div>
           </article>
 
           <article class="card card-emerald s3-sig-card" id="s3-sig-3">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span class="s3-sig-title">3. 新技能保护窗口</span>
-              <span class="badge badge-emerald">7 天保护期</span>
+              <span class="s3-sig-title">3. Protection Window</span>
+              <span class="badge badge-emerald">7d SHIELD</span>
             </div>
             <div class="s3-sig-body">
-              首次发现且从未使用的新技能，保留 <strong style="color: var(--text-primary);">7 天</strong> 保护加权，避免刚安装就被埋没。
+              Never-used skills keep a <strong style="color: var(--text-primary);">7-day</strong> boost after discovery so new installs are not buried.
             </div>
             <div class="s3-shield-track">
               <div class="s3-shield-fill" id="s3-shield-fill"></div>
             </div>
             <div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 14px; color: var(--text-muted);">
-              <span>Day 1 · 首次发现</span>
-              <span style="color: var(--emerald);">保护生效中</span>
+              <span>Day 1 · First Seen</span>
+              <span style="color: var(--emerald);">Protected</span>
               <span>Day 7</span>
             </div>
           </article>
@@ -272,10 +272,10 @@
                 <span class="s3-dot" style="background: #34d399;"></span>
               </div>
               <span class="mono" style="font-size: 17px; font-weight: 700; color: var(--text-primary);">
-                pi TUI · /skills 交互式管理器
+                pi TUI · /skills Interactive Manager
               </span>
             </div>
-            <span class="badge badge-slate">复用 /tree 过滤快捷键 · 模糊搜索</span>
+            <span class="badge badge-slate">/tree Filter Keys · Fuzzy Search</span>
           </div>
 
           <div class="s3-tui-body">
@@ -317,7 +317,7 @@
               <div class="s3-act-item">  Pin to deferred</div>
               <div class="s3-act-item">  Show description</div>
               <div class="mono" style="font-size: 13px; color: var(--text-muted); margin-top: auto;">
-                支持 TUI / RPC / print / JSON
+                TUI / RPC / print / JSON
               </div>
             </aside>
           </div>

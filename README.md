@@ -20,7 +20,7 @@ no patch and the provider's prefix cache stays warm.
 
 [![Watch the pi-skills-defer overview video](https://raw.githubusercontent.com/LoopyBrainie/pi-deferred-skills/main/promo-video/renders/pi-skills-defer-promo-poster.jpg)](https://raw.githubusercontent.com/LoopyBrainie/pi-deferred-skills/main/promo-video/renders/pi-skills-defer-promo.mp4)
 
-> [Watch the 66s overview video (4K 60fps 10-bit RGB AV1 MP4)](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/promo-video/renders/pi-skills-defer-promo.mp4) — built with HyperFrames in [`promo-video/`](https://github.com/LoopyBrainie/pi-deferred-skills/tree/main/promo-video).
+> [Watch the 66s overview video (English · 4K 60fps 10-bit RGB AV1 MP4)](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/promo-video/renders/pi-skills-defer-promo.mp4) · [中文版 (Chinese)](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/promo-video/renders/pi-skills-defer-promo_zh.mp4) — built with HyperFrames in [`promo-video/`](https://github.com/LoopyBrainie/pi-deferred-skills/tree/main/promo-video).
 
 ## Install
 

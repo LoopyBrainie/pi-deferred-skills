@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
@@ -116,9 +116,9 @@
             <span class="eyebrow-dot"></span>
             <span>03 / AUTOMATIC TRIGGER PIPELINE &amp; skills_search</span>
           </div>
-          <h2 class="scene-title">三路并行触发管线：按需自动唤醒 + 主动检索</h2>
+          <h2 class="scene-title">Parallel Trigger Pipeline: Auto-Push + On-Demand Search</h2>
           <p class="scene-subtitle">
-            每条用户消息自动经过清洗与分句，结合词法与离线语义补全，精准注入相关技能。
+            Every user prompt is cleaned, split, and matched lexically &amp; semantically to surface relevant skills.
           </p>
         </header>
 
@@ -127,13 +127,13 @@
           <!-- Left: User prompt -->
           <div class="card card-cyan s4-prompt-card" id="s4-prompt" data-beat="pipeline">
             <span class="badge badge-cyan" style="width: fit-content;">USER MESSAGE</span>
-            <div class="s4-prompt-bubble">“帮我设计 REST API，<br />并分析天文学数据”</div>
+            <div class="s4-prompt-bubble" style="font-size: 20px;">“Design a REST API<br />&amp; analyze astronomy data”</div>
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <div class="mono" style="font-size: 14px; color: var(--text-muted);">
-                分句清洗（≤ 8 clauses · ≤ 128 chars）
+                Clause split (≤ 8 clauses · ≤ 128 chars)
               </div>
-              <div class="s4-clause-chip">1. 帮我设计 REST API</div>
-              <div class="s4-clause-chip">2. 并分析天文学数据</div>
+              <div class="s4-clause-chip">1. Design a REST API</div>
+              <div class="s4-clause-chip">2. analyze astronomy data</div>
             </div>
           </div>
 
@@ -153,31 +153,31 @@
           <div class="s4-lanes">
             <div class="card card-amber s4-lane" id="s4-lane-1">
               <div class="s4-lane-top">
-                <span class="s4-lane-title">L1 精确触发</span>
+                <span class="s4-lane-title">L1 Exact Triggers</span>
                 <span class="badge badge-amber">SCORE 1.0</span>
               </div>
               <div class="s4-lane-desc">
-                读取 frontmatter <span class="mono">triggers</span> / <span class="mono">aliases</span> / 技能名；ASCII 词边界 + 中文子串精确命中。
+                Reads frontmatter <span class="mono">triggers</span> / <span class="mono">aliases</span> / skill names; ASCII word boundaries + CJK substrings.
               </div>
             </div>
 
             <div class="card card-cyan s4-lane" id="s4-lane-2">
               <div class="s4-lane-top">
-                <span class="s4-lane-title">L2 BM25 词法打分</span>
+                <span class="s4-lane-title">L2 BM25 Lexical</span>
                 <span class="badge badge-cyan">k1=1.2 · b=0.75</span>
               </div>
               <div class="s4-lane-desc">
-                IDF 覆盖率 × BM25 饱和度；在清洗后的完整查询上运行，避免长句稀释。
+                IDF coverage × BM25 saturation over the cleaned joined query to prevent dilution.
               </div>
             </div>
 
             <div class="card card-emerald s4-lane" id="s4-lane-3">
               <div class="s4-lane-top">
-                <span class="s4-lane-title">Semantic 离线语义</span>
+                <span class="s4-lane-title">Offline Semantic</span>
                 <span class="badge badge-emerald">cos ≥ 0.60 · Δ ≥ 0.05</span>
               </div>
               <div class="s4-lane-desc">
-                <span class="mono" style="font-size: 14px;">blink-multilingual-64M-int8</span>；每子句取 top-1，领先第二名至少 0.05 才放行。
+                <span class="mono" style="font-size: 14px;">blink-multilingual-64M-int8</span>; clause top-1 must clear threshold and lead runner-up by 0.05.
               </div>
             </div>
           </div>
@@ -194,7 +194,7 @@
           <!-- Right: Availability Update output -->
           <div class="card card-emerald s4-output-card" id="s4-output" data-beat="push">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-              <span style="font-size: 21px; font-weight: 700; color: var(--text-primary);">自动推送（隐藏 custom 消息）</span>
+              <span style="font-size: 21px; font-weight: 700; color: var(--text-primary);">Auto Push (Hidden Custom Msg)</span>
               <span class="badge badge-emerald">AUTO PUSH</span>
             </div>
             <div class="code-block" style="font-size: 15.5px; line-height: 1.5; padding: 16px 18px;"><span class="xml-tag-green">&lt;system-availability-update&gt;</span>
@@ -207,14 +207,14 @@
     <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">.../api-design/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
   <span class="xml-tag-green">&lt;/skill&gt;</span>
   <span class="xml-tag-green">&lt;skill&gt;</span>
-    <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">omega</span><span class="xml-tag-green">&lt;/name&gt;</span> <span class="xml-dim">&lt;!-- 语义补全 --&gt;</span>
+    <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">omega</span><span class="xml-tag-green">&lt;/name&gt;</span> <span class="xml-dim">&lt;!-- semantic hit --&gt;</span>
     <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">.../omega/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
   <span class="xml-tag-green">&lt;/skill&gt;</span>
 <span class="xml-tag-green">&lt;/system-availability-update&gt;</span></div>
             <div class="s4-dedupe-row">
               <span class="badge badge-cyan">updateFullSkillCount: 3</span>
-              <span class="badge badge-slate">会话级去重 · 不重复推送</span>
-              <span class="badge badge-emerald">仅名称条目后续可升级</span>
+              <span class="badge badge-slate">Session Projection Dedupe</span>
+              <span class="badge badge-emerald">Name-Only Upgrades Later</span>
             </div>
           </div>
         </div>
@@ -222,9 +222,9 @@
         <!-- Companion active lookup bar -->
         <section class="card s4-companion" id="s4-companion">
           <div style="display: flex; align-items: center; gap: 16px;">
-            <span class="badge badge-cyan">双路径兜底</span>
+            <span class="badge badge-cyan">DUAL PATH</span>
             <span style="font-size: 20px; color: var(--text-primary); font-weight: 600;">
-              模型随时可主动调用检索工具，再用标准 <span class="mono" style="color: var(--emerald);">read</span> 加载 SKILL.md
+              Model can also query on demand and load SKILL.md via <span class="mono" style="color: var(--emerald);">read</span>
             </span>
           </div>
           <div class="s4-tool-call">skills_search { "query": "convert spreadsheet to csv" }</div>
