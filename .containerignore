@@ -5,3 +5,4 @@ coverage
 *.tsbuildinfo
 model-package/dist
 test/behavior/artifacts
+promo-video
