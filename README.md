@@ -33,7 +33,7 @@ pi install npm:pi-skills-defer@alpha
 Or from git (pinned tag):
 
 ```bash
-pi install git:github.com/LoopyBrainie/pi-deferred-skills@v0.1.0-alpha
+pi install git:github.com/LoopyBrainie/pi-deferred-skills@v0.1.1-alpha
 ```
 
 Then restart pi, or run `/reload`.
