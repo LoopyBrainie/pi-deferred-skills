@@ -49,13 +49,13 @@ bun run typecheck                         # tsc --noEmit
 | `concurrency.test.ts` | spawn 4 个真实 bun 子进程，经屏障同时刷盘，验证 cross-process usage 相加 |
 | `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`、`convertToLlm` 与 `pi-ai` 的 `renderSystemMessageUpdate`；对照 section 构建器、`custom → user`/system 转换、请求期 system 角色映射（`context` handler 修改保留、首条 system 不动、同索引映射）、`renderSystemMessageUpdate` 裸 content 不包装、`renderSkillEntry` 与 `formatSkillsForPrompt` |
 | `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、`/skills setting defaultSkillCount` 写盘并在 `/reload` 后生效、损坏配置 fail-fast、`/skills reset` 只写 visible 并保留历史 pin/usage、reset select/confirm 交互与 reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默；自动推送触发/去重/name-only 升级/`context_edit`/压缩/reload/resume/fork、`context_with_system` 映射与 passthrough 例外、推送 fail-soft 与每会话诊断、331 技能 + 300 会话条目 measurement；语义流水线 10 场景（语义独有补位、词法占满时 nameOnly、多子句/阈值、去重升级、无模型静默、无效 modelDir/hash mismatch 告警一次且 section 正常、compact 后原型生效、`context_with_system`/`enabled:false`、`semanticEnabled:false` 不加载且词法仍工作、跳过 `session_start` 惰性启动） |
-| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`、`update.ts`、`pipeline.ts`、`semantic.ts`、`config-schema.ts`、`settings.ts`、`settings-ui.ts`）、manifest/peerDependencies（含 `@earendil-works/pi-tui: "*"` 与精确锁定的 `optionalDependencies.pi-skills-defer-model: "0.1.0"`）、干净消费者项目安装并从 `node_modules` 加载（需 registry） |
+| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`、`update.ts`、`pipeline.ts`、`semantic.ts`、`config-schema.ts`、`settings.ts`、`settings-ui.ts`）、manifest/peerDependencies（五个 peer 依赖均断言为 `"*"`）与精确锁定的 `optionalDependencies.pi-skills-defer-model: "0.1.0-alpha"`、干净消费者项目安装并从 `node_modules` 加载（需 registry） |
 
 ### 契约测试与自证式测试
 
 - `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
 - `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
-- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第十二轮。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第十三轮。
 
 ## 3. 干净容器行为测试
 
@@ -73,7 +73,7 @@ podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
 bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
 ```
 
-pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。随后复制 `model-package/scripts/prepare-assets.mjs` 与 `model-package/manifest.json`，执行 `bun /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model`，从固定 revision 下载并编译模型资产（校验 bytes 与 SHA-256），随后删除临时脚本/manifest。本包复制到 `/opt/pi-skills-defer`（含 `test/fixtures/trigger-eval.json`），并通过 `pi install` 配置进 `/root/.pi/agent`；同时写入 `models.json`（`openrouter-free` provider：`api: "openai-responses"`、`baseUrl: "https://openrouter.ai/api/v1"`、模型 `openrouter/free`、`contextWindow: 200000`、`apiKey: "$OPENROUTER_API_KEY"`）并将默认模型设为 `openrouter-free/openrouter/free`。全局 ECC 技能用于交互式手动测试；行为测试使用每用例隔离的 `HOME` 与 agent 目录，不会读取它们，语义场景通过 `MODEL_DIR`（默认 `/opt/pi-skills-defer-model`）使用镜像内模型。
+pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。随后复制 `model-package/scripts/prepare-assets.mjs` 与 `model-package/manifest.json`，执行 `bun /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model`，从固定 revision 下载并编译模型资产（校验 bytes 与 SHA-256），随后删除临时脚本/manifest。本包复制到 `/opt/pi-skills-defer`（含 `test/behavior/`、`test/release/` 与 `test/fixtures/trigger-eval.json`），并通过 `pi install` 配置进 `/root/.pi/agent`；同时写入 `models.json`（`openrouter-free` provider：`api: "openai-responses"`、`baseUrl: "https://openrouter.ai/api/v1"`、模型 `openrouter/free`、`contextWindow: 200000`、`apiKey: "$OPENROUTER_API_KEY"`）并将默认模型设为 `openrouter-free/openrouter/free`。全局 ECC 技能用于交互式手动测试；行为测试使用每用例隔离的 `HOME` 与 agent 目录，不会读取它们，语义场景通过 `MODEL_DIR`（默认 `/opt/pi-skills-defer-model`）使用镜像内模型。
 
 ### 运行核心对比测试
 
@@ -91,7 +91,7 @@ podman run --rm \
 - `report.json`：场景/probe 结果、pi 版本、捕获文件索引；
 - `captures/`：每次 CLI 调用的原始 provider 请求体。
 
-当前脚本包含 46 项核心场景（2026-12-20 记录的 40 项为本次 setting/reset 扩展前基线；新增 6 项已写入脚本，需重建镜像后复验），覆盖：
+当前脚本包含 46 项核心场景；2026-12-20 记录了扩展前 40/40 基线，2026-12-23 本地运行 `report.json` 为 41 通过、5 失败、`ok: false`（5 项失败待分流），覆盖：
 
 - settings 包加载与 `skills_search` 工具注册；
 - `enabled:false` 与 baseline 原始请求体逐字节一致；
@@ -128,7 +128,7 @@ custom 消息负例、`/reload`/resume/fork 与 `context_edit` 去重由 `test/e
 - `strict: true` 的 probe 若发现偏差会让 runner 以非零退出码结束；
 - 非 strict probe 记录观察到的设计歧义/风险，不决定退出码。
 
-已记录结果（2026-12-20，扩展前基线）：40/40 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。新增的 setting/reset/disabled/fail-fast/RPC 菜单/宿主导出场景需重建镜像后复验并把新通过数记回本文件与设计文档 §9。
+已记录结果（2026-12-23，pi 1.10.0）：46 项核心场景 41 通过、5 失败、`report.json.ok === false`；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过；5 项失败待分流（4 项 harness timeout + 1 项精确 stderr 断言不匹配）。2026-12-20 扩展前基线为 40/40 核心场景通过、`report.json.ok === true`、默认退出码 0。
 
 ### 语义评测门禁
 
@@ -144,7 +144,7 @@ podman run --rm \
   bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
 ```
 
-报告写入 `test/behavior/artifacts/semantic-eval.json`：`ok`、`state`/`stateReady`、模型元数据、`deferredTargets`（fixture 引用的技能均在 deferred 集）、`loadMs`/`loadMsBudgetMs`、`indexMs`、RSS 基线与增量、短子句与 #14 encode p50/p95/p99、`replay` 明细、`ciSamples` 通过数、`gates`、`warnings`。评测复用 `extractTriggers` 与 `buildTriggerCandidates`。当前结果（2026-12-20，容器内）：`ok: true`、331 技能 / 323 deferred、`deferredTargets.missing=[]`、loadMs 57.88（≤3000）、indexMs 34.59、RSS 增量 54.44 MB（≤100）、短子句 p50 0.0016 / p95 0.0039 / p99 0.0105 ms（≤1/≤2）、#14 整句 p50 0.0174 / p95 0.0377 / p99 0.0639 ms（≤5）、回放 6/6（#5 L1 `exa-search`、#10/#12/#20 空、#14 `api-design` full + `kotlin-patterns`/`continuous-learning` nameOnly、#22 与 L2 一致）、CI 51/51。
+报告写入 `test/behavior/artifacts/semantic-eval.json`：`ok`、`state`/`stateReady`、模型元数据、`deferredTargets`（fixture 引用的技能均在 deferred 集）、`loadMs`/`loadMsBudgetMs`、`indexMs`、RSS 基线与增量、短子句与 #14 encode p50/p95/p99、`replay` 明细、`ciSamples` 通过数、`gates`、`warnings`。评测复用 `extractTriggers` 与 `buildTriggerCandidates`。当前结果（2026-12-23，容器内，`checkedAt: 2026-12-23T08:24:13.430Z`）：`ok: true`、331 技能 / 323 deferred、`deferredTargets.missing=[]`、loadMs 53.97（≤3000）、indexMs 29.99、RSS 增量 66.7 MB（≤100）、短子句 p50 0.0013 / p95 0.0024 / p99 0.0059 ms（≤1/≤2）、#14 整句 p50 0.0148 / p95 0.0196 / p99 0.0258 ms（≤5）、回放 6/6（#5 L1 `exa-search`、#10/#12/#20 空、#14 `api-design` full + `kotlin-patterns`/`continuous-learning` nameOnly、#22 与 L2 一致）、CI 51/51。
 
 ## 4. TUI 手工验收清单
 

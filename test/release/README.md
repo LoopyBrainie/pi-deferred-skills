@@ -9,7 +9,7 @@
 ## 一键运行
 
 ```bash
-# 完整 4 阶段（构建镜像 → 核心行为测试 → 语义评测 → 三组 A/B 实验 → 生成审计账单）
+# 发布流水线（构建镜像，随后 4 个阶段：核心行为测试 → 语义评测 → 三组 A/B 实验 → 生成审计账单）
 chmod +x test/release/run-release-pipeline.sh
 test/release/run-release-pipeline.sh
 
@@ -45,7 +45,7 @@ bun test/release/audit-intervention.mjs \
 
 ## 审计维度
 
-1. **上下文瘦身量化**：对比 Control（`enabled: false`）与 Treatment A / B（`separate` 与 `takeover`）的首轮 `system` 与整包（含 `skills_search` schema）字节数、估算 token 数及 8 轮累计账单。
+1. **上下文瘦身量化**：对比 Control（`enabled: false`）与 Treatment A / B（两者 `renderMode` 均为 `separate`；配置差异为 `semanticEnabled`、`modelDir` 与 `label`；`takeover` 只是 Stage B 对 Treatment A 配置的快照）的首轮 `system` 与整包（含 `skills_search` schema）字节数、估算 token 数及 8 轮累计账单。
    - Token 估算公式：`Math.ceil(cjkChars / 1.5 + nonCjkUtf8Bytes / 4)`（启发式估算；精确 UTF-8 字节数始终并列展示）。
 2. **KV-Cache 前缀稳定性校验**：对 `release-ab` 和 `behavior` 所有多轮会话相邻请求做 SHA-256 校验（`system`、`skills catalog`、`tools`、历史消息前缀、`<system-availability-update>` 仅尾部追加），显式区分 `compaction` / `session-switch` / `model-switch` 预期边界，意外破坏必须为 `0`。
 3. **逐轮干预轨迹（Trace）**：

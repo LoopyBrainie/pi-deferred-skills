@@ -53,7 +53,7 @@ Initial alpha release.
   full slots before semantic candidates, and at most one semantic candidate can
   fill a remaining slot.
 - Added the `pi-skills-defer-model` companion package, installed by default as
-  an exact-pinned `0.1.0` optional dependency, carrying the MIT-licensed
+  an exact-pinned `0.1.0-alpha` optional dependency, carrying the MIT-licensed
   `minishlab/blink-multilingual-64M-int8` model as a quantized int8 table plus
   a compact WordPiece vocabulary. The model loads in the background on
   `session_start`, validates manifest schema, file sizes and SHA-256 hashes

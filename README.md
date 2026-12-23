@@ -42,14 +42,14 @@ Declares host-provided pi packages and `typebox` as `"*"` in `peerDependencies` 
 
 The automatic update pipeline works with lexical matching alone. A normal
 install also fetches the companion `pi-skills-defer-model` package through
-`optionalDependencies` (pinned to exact version `0.1.0`) when the registry
+`optionalDependencies` (pinned to exact version `0.1.0-alpha`) when the registry
 installs optional dependencies. The package ships
 `minishlab/blink-multilingual-64M-int8` converted to a quantized int8 embedding
 table and a compact WordPiece vocabulary (about 70 MB on disk, MIT). The
 semantic channel is enabled by default (`semanticEnabled: true`): it loads the
 model in the background on `session_start` when both `enabled` and
-`semanticEnabled` are true, adds roughly 54 MB of resident memory in the
-container measurement (54.44 MB recorded), and can take from tens of
+`semanticEnabled` are true, adds roughly 67 MB of resident memory in the
+container measurement (66.7 MB recorded), and can take from tens of
 milliseconds to about a second to load depending on disk/page cache. To avoid that cost, set
 `semanticEnabled: false` in `config.json` (lexical matching stays active), or
 omit optional dependencies during install. You can also install the companion
@@ -316,8 +316,8 @@ project and global directories. Without arguments in TUI/RPC it asks for a pin
 and a Yes/No confirmation; an explicit `<pin>` is treated as confirmation.
 Non-UI mode requires the explicit pin. It never deletes historical pins for
 skills outside the current visible set and never touches usage data. If the
-reset pins more default skills than `defaultSkillCount`, the same overflow
-warning as setup is shown.
+reset leaves at least `defaultSkillCount` default skills (and at least one),
+the same overflow warning as setup is shown.
 
 In TUI mode the interactive manager opens a custom list with filter shortcuts
 (reusing the `/tree` filter keybindings) and fuzzy search over skill names and
@@ -445,7 +445,8 @@ itself ignores them.
 - [test](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/README.md) — test strategy, per-file responsibilities and
   manual acceptance checklist; [behavior](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/behavior/README.md) documents
   the clean-container behavior suite, semantic evaluation and Anthropic payload
-  experiment.
+  experiment; [release](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/release/README.md) documents the explicit
+  release-verification and intervention-audit pipeline.
 - [pi-skills-defer-设计.md](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/pi-skills-defer-设计.md) — authoritative design
   document (host behavior facts, event wiring, contracts, review history).
 
@@ -519,6 +520,10 @@ event lifecycle, and packs the tarball to verify what would actually ship.
 
 Clean-container behavior tests compare real pi provider requests with and
 without the plugin under Podman; see [`test/behavior/README.md`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/behavior/README.md).
+
+The explicit release-verification pipeline in [`test/release/`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/test/release/README.md) builds the
+container, runs the behavior suite and semantic evaluation, runs three A/B
+experiments and generates the intervention audit; it is not part of default CI.
 
 ## License
 

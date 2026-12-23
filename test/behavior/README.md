@@ -26,8 +26,8 @@ through `bun`. It then runs `model-package/scripts/prepare-assets.mjs
 --assets-only` against the checked-in manifest to download the pinned
 semantic model and compile `vocab.bin` into `/opt/pi-skills-defer-model`
 (validating file sizes and SHA-256 hashes), and removes the temporary script
-and manifest. The package itself (including `test/fixtures/trigger-eval.json`)
-is copied to `/opt/pi-skills-defer` and installed into `/root/.pi/agent` with
+and manifest. The package itself (including `test/behavior/`, `test/release/`
+and `test/fixtures/trigger-eval.json`) is copied to `/opt/pi-skills-defer` and installed into `/root/.pi/agent` with
 `pi install`; `models.json` configures the `openrouter-free` Responses provider
 (`openrouter/free`, context window 200000, key from `$OPENROUTER_API_KEY`) and
 the default model.
@@ -117,13 +117,12 @@ invalid `modelDir` warning once while lexical matching still pushes. Custom-mess
 custom-trigger checks, `/reload`/resume/fork and `context_edit` dedupe are
 covered by `test/e2e.test.ts` and are intentionally absent here.
 
-Recorded clean-container result (2026-12-20, pi 1.10.0): 40/40 core scenarios
-and 3/3 strict probes passed, `report.json` `ok: true`, exit code 0;
-`requestBytes` lists every captured request's raw byte size. The script now
-also contains the setting/reset/disabled/fail-fast/RPC-menu/host-export
-scenarios added for the `/skills setting` + `/skills reset` work (46 core
-scenarios in total); rebuild the image and re-run to record the new pass
-count.
+Recorded clean-container result (2026-12-23, pi 1.10.0): the 46 core scenarios
+recorded 41 passed and 5 failed (`report.json` `ok: false`), with 3/3 strict
+probes passing. The five failures are pending triage: four `availability:`
+harness timeouts and one exact-stderr assertion mismatch (see `report.json`).
+The prior 2026-12-20 baseline was 40/40 core scenarios and `ok: true`, exit
+code 0. `requestBytes` lists every captured request's raw byte size.
 
 For non-interactive commands, print mode keeps stdout empty and JSON mode keeps
 stdout as parseable JSONL with no plugin text; command output and the per-session
@@ -178,11 +177,12 @@ The report covers `ok`, `state`/`stateReady`, model metadata, `deferredTargets`
 machine-dependent), `indexMs`, RSS baseline/delta (≤100 MB; baseline before
 load, measured after load + warmup + GC), encode latency percentiles for short
 clauses and the #14 prompt, replay details, CI sample results, `gates`, and
-`warnings`. Recorded result (2026-12-20, container): `ok: true`, state ready,
-331 skills / 323 deferred, `deferredTargets.missing=[]`, loadMs 57.88
-(≤3000), indexMs 34.59, RSS delta 54.44 MB (≤100), short-clause p50 0.0016 /
-p95 0.0039 / p99 0.0105 ms (≤1 / ≤2), #14 p50 0.0174 / p95 0.0377 / p99
-0.0639 ms (≤5), replay 6/6, CI 51/51, all gates true; #10/#12/#20 produce no
+`warnings`. Recorded result (2026-12-23, container, `checkedAt:
+2026-12-23T08:24:13.430Z`): `ok: true`, state ready,
+331 skills / 323 deferred, `deferredTargets.missing=[]`, loadMs 53.97
+(≤3000), indexMs 29.99, RSS delta 66.7 MB (≤100), short-clause p50 0.0013 /
+p95 0.0024 / p99 0.0059 ms (≤1 / ≤2), #14 p50 0.0148 / p95 0.0196 / p99
+0.0258 ms (≤5), replay 6/6, CI 51/51, all gates true; #10/#12/#20 produce no
 update, #14 recalls `api-design` plus `kotlin-patterns`/`continuous-learning`,
 and #22 matches the lexical result.
 
