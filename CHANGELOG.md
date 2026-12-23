@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.1-alpha] - 2026-12-23
+
+- Updated the explicit release-verification pipeline (`test/release/`) to run
+  all four container stages offline (`--network=none` + `bun --no-install`),
+  read ECC skill counts dynamically (332 in the rebuilt image), and add Stage F
+  full-ECC release probes for `/skills setting` (`enabled: false` escape,
+  unknown-key preservation, cross-field clamping, corrupt-config fail-fast,
+  post-reload wire effect) and `/skills reset` (batch visible reset,
+  historical pin/usage preservation, overflow warning, wire effect), expanding
+  the audit bill to 8 zero side-effects checks.
+- Aligned the published package's `optionalDependencies` pin for
+  `pi-skills-defer-model` to `"0.1.0-alpha"` (already published on npm;
+  unchanged model assets).
 
 - Turned `/skills setting` into a full settings interface covering all 14
   settable `config.json` fields. TUI uses `pi-tui`'s `SettingsList` with
