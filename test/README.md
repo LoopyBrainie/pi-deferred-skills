@@ -193,7 +193,7 @@ test/behavior/run-with-openrouter.sh \
 
 ## 6. 发布验证与干预审计（显式运行）
 
-`test/release/` 提供面向发布评估的三组 A/B 对照（Control vs 纯词法 vs 词法+语义）与后处理干预审计账单（上下文瘦身量化、KV-Cache SHA-256 前缀校验、无副作用证明、`Treatment B − Treatment A` 归因与逐轮 Trace）。
+`test/release/` 提供面向发布评估的三组 A/B 对照（Control vs 纯词法 vs 词法+语义）、全量 ECC 规模 `/skills setting` 与 `/skills reset` 管理命令探针，以及后处理干预审计账单（上下文瘦身量化、KV-Cache SHA-256 前缀校验、8 项无副作用证明、`Treatment B − Treatment A` 归因与逐轮 Trace）；4 个容器运行阶段均使用 `--network=none` + `bun --no-install` 离线执行。
 
 该流水线**仅限显式运行**，不纳入开发期 `bun run test` / `tsc --noEmit` / 默认镜像 `CMD`。说明与命令见 [`release/README.md`](release/README.md)。
 
