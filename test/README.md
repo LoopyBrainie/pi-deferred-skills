@@ -39,21 +39,23 @@ bun run typecheck                         # tsc --noEmit
 | `triggers.test.ts` | SKILL.md frontmatter 中 `triggers` / `aliases` 的解析 |
 | `tracker.test.ts` | `read` 工具调用到技能 usage 的归属判断（cwd 相对路径、`~`/`@`/Unicode 空格、realpath、`..` 防误归属） |
 | `store.test.ts` | `data.json` 读写、原子写、旧字符串 pin 迁移、无墓碑（`null`/非法值丢弃）、三值往返、批量 pin 共享时间戳、评分/衰减/保护期、delta 合并、`mergeDeltas` |
-| `config.test.ts` | 配置默认值（含 `newSkillDefaultPin: null`、`updateFullSkillCount: 3`、`semanticEnabled: true`、`modelDir: null`、`semanticThreshold: 0.6`）、非法字段回退/负数截断/非有限值回退、`semanticThreshold` 裁剪 `[0,1]`、版本不符处理、`writeNewSkillDefaultPin` 的字段保留/创建父目录/损坏与版本拒绝/原子写与错误文案、`writeFileAtomic` |
-| `guide.test.ts` | `planSetup` 的 S1–S4 分支、`renderSetupGuidance` 三种原因文案、`runSetupFlow` 的对话框顺序/取消/配置或 pin 写失败/恢复指引/溢出警告/成功通知与 `latchPassthrough` |
-| `command.test.ts` | `/skills` D6 路由矩阵（disabled / 未就绪 / 就绪且 passthrough / 就绪活跃）、`pin/auto/defer`、`show`、`setting`、`list`、无参数引导与非 UI 指引、错误文案、输出通道与补全 |
+| `config.test.ts` | 配置默认值与 `resolveConfig` 回退/裁剪、版本不符处理；`writeConfigFields` 的字段保留/创建父目录/损坏与版本拒绝/原子写与错误文案、运行时白名单与值校验（含 `isPinValue`）/未知键拒绝、基于最新磁盘重规划与跨字段钳制；`readConfigFile` 的 `ok`/`missing`/`error` 判别联合、`repair` 分类、warnings 与无 config 错误分支；`writeFileAtomic` |
+| `settings.test.ts` | `SETTING_DEFINITIONS` 14 键顺序/元数据/default/描述、`isSettingKey`；`parseSettingInput` 布尔/枚举/严格十进制整数/`[0,1]` 阈值语法/`modelDir` 归一化与固定错误文案；`validateSettingValue`；`planConfigUpdate` 的 `maxSearchResults` 上限拒绝与 `maxSearchResultsHardLimit` 联动钳制、不动点；`applyConfigUpdates`、`formatSettingValue`、pending/查询/全量输出格式化 |
+| `settings-ui.test.ts` | `settingsListThemeFrom`；`reportConfigReadError` 的 repair/IO/warnings 分类；`commitSettingChange` 成功/解析/规划/写失败；`formatSettingSetMessage`；`SettingInputSubmenu` 预填、聚焦、合法提交、非法/耦合错误保持打开、Esc 取消；`runTuiSettings` 的 14 项顺序/搜索/pending、布尔与 `(unset)` 循环、失败回滚（提交前旧值 + `invalidate` + `requestRender`）、同页快照与子菜单预填/耦合检查、`items` 描述原地更新、损坏 fail-fast 与 warnings；`runRpcSettings` 字段列表与 pending、数值 title/placeholder/空串取消、枚举取消回外层、`modelDir` 两步选择、失败继续、损坏 fail-fast |
+| `guide.test.ts` | `planSetup` 的 S1–S4 分支、`renderSetupGuidance` 三种原因文案、`runSetupFlow` 的对话框顺序/取消/非法 host 值拒绝/配置或 pin 写失败/恢复指引/溢出警告/成功通知与 `latchPassthrough`、`updateConfig` 调用；`overflowWarning` 边界 |
+| `command.test.ts` | `/skills` 路由矩阵（`enabled:false` 仅放行 `setting`）、`pin/auto/defer`、`show`、`setting` 四形态（0 参页面/全量、1 参旧语法与键查询、2+ 参数写入、`modelDir` 空格与 `null`、非法键/值、跨字段提示、fail-fast/warnings）、`reset` 全分支（usage、空 visible、显式/无参、select/confirm Yes-No-Cancel、非法 pin、溢出 warning、S1–S3/passthrough 文案、写失败）、`list`、无参数引导与非 UI 指引、错误文案、输出通道与补全 |
 | `skills-ui.test.ts` | `filterSkills` / `searchSkills`（AND 叠加、`fuzzyFilter` 排序）、`SkillsListComponent` 输入分派/循环/搜索/普通文本回退/12 行窗口/截断/缓存失效、`runTuiSkillsList` 回环与 `runRpcSkillsMenu` 的 filter/search/clear/操作/失败 |
 | `lock.test.ts` | 排他锁、原子发布与临时文件清理、锁归属、活持有者/死进程残留、损坏/空/pid 0 锁恢复与 1 秒宽限、超时 |
 | `concurrency.test.ts` | spawn 4 个真实 bun 子进程，经屏障同时刷盘，验证 cross-process usage 相加 |
 | `contract.test.ts` | 直接 import pi 的 `dist/core/system-prompt.js` / `skills.js`、`convertToLlm` 与 `pi-ai` 的 `renderSystemMessageUpdate`；对照 section 构建器、`custom → user`/system 转换、请求期 system 角色映射（`context` handler 修改保留、首条 system 不动、同索引映射）、`renderSystemMessageUpdate` 裸 content 不包装、`renderSkillEntry` 与 `formatSkillsForPrompt` |
-| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默；自动推送触发/去重/name-only 升级/`context_edit`/压缩/reload/resume/fork、`context_with_system` 映射与 passthrough 例外、推送 fail-soft 与每会话诊断、331 技能 + 300 会话条目 measurement；语义流水线 10 场景（语义独有补位、词法占满时 nameOnly、多子句/阈值、去重升级、无模型静默、无效 modelDir/hash mismatch 告警一次且 section 正常、compact 后原型生效、`context_with_system`/`enabled:false`、`semanticEnabled:false` 不加载且词法仍工作、跳过 `session_start` 惰性启动） |
-| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`、`update.ts`、`pipeline.ts`、`semantic.ts`）、manifest/peerDependencies（含 `@earendil-works/pi-tui: "*"` 与精确锁定的 `optionalDependencies.pi-skills-defer-model: "0.1.0"`）、干净消费者项目安装并从 `node_modules` 加载（需 registry） |
+| `e2e.test.ts` | 经 pi 真实 `discoverAndLoadExtensions` + `ExtensionRunner` 与事件生命周期驱动本包；ready 基线下的分档/搜索/usage/epoch，另覆盖未就绪 passthrough、每会话一次提示与 `session_start` 重置、命令先于事件锁存、`/skills setting` 与引导写入、`/skills setting defaultSkillCount` 写盘并在 `/reload` 后生效、损坏配置 fail-fast、`/skills reset` 只写 visible 并保留历史 pin/usage、reset select/confirm 交互与 reload 新实例激活、`skills_search` 注册条件与空命中/缓存清理、`setPins` 刷盘失败回滚、`enabled:false` 静默；自动推送触发/去重/name-only 升级/`context_edit`/压缩/reload/resume/fork、`context_with_system` 映射与 passthrough 例外、推送 fail-soft 与每会话诊断、331 技能 + 300 会话条目 measurement；语义流水线 10 场景（语义独有补位、词法占满时 nameOnly、多子句/阈值、去重升级、无模型静默、无效 modelDir/hash mismatch 告警一次且 section 正常、compact 后原型生效、`context_with_system`/`enabled:false`、`semanticEnabled:false` 不加载且词法仍工作、跳过 `session_start` 惰性启动） |
+| `packaging.test.ts` | `bun pm pack` 精确文件 allowlist（含 `atomic.ts`、`guide.ts`、`skills-ui.ts`、`update.ts`、`pipeline.ts`、`semantic.ts`、`config-schema.ts`、`settings.ts`、`settings-ui.ts`）、manifest/peerDependencies（五个 peer 依赖均断言为 `"*"`）与精确锁定的 `optionalDependencies.pi-skills-defer-model: "0.1.0-alpha"`、干净消费者项目安装并从 `node_modules` 加载（需 registry） |
 
 ### 契约测试与自证式测试
 
 - `contract.test.ts` 是**对照式**测试：与未修改的 pi 自己的渲染器输出比较，不是拿本插件的 helper 和它自己比。
 - `e2e.test.ts` 用的是 pi 真实加载器与事件对象，但事件/技能对象是合成的；它不能发现“pi 在某个运行模式下根本不注入 UI 上下文”这类宿主行为假设。
-- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第十二轮。
+- 真实 CLI 宿主行为（print/JSON/RPC、真实工具循环、真实请求体）必须由 `test/behavior/` 覆盖；详见 `pi-skills-defer-设计.md` §8.1 与 §10 第五至第十四轮。
 
 ## 3. 干净容器行为测试
 
@@ -65,31 +67,33 @@ bun run typecheck                         # tsc --noEmit
 podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
 ```
 
-镜像基于 `oven/bun:1`，按更新频率从低到高分层。先安装 `git` 并通过 `bunx skills add affaan-m/ECC --global --agent pi --skill "*" --yes --copy --no-telemetry --full-depth` 把 ECC 技能安装到 `/root/.agents/skills`（当前 331 个 `SKILL.md`），再执行：
+镜像基于 `oven/bun:1.4.5`（构建期断言 Bun 版本，并运行缺包 `--no-install` smoke check），按更新频率从低到高分层。先安装 `git` 并通过 `bunx skills add affaan-m/ECC --global --agent pi --skill "*" --yes --copy --no-telemetry --full-depth` 把 ECC 技能安装到 `/root/.agents/skills`（当前重建镜像 332 个 `SKILL.md`，此前基线 331 个），再执行：
 
 ```bash
 bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
 ```
 
-pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun` 直接运行同一 CLI bundle。随后复制 `model-package/scripts/prepare-assets.mjs` 与 `model-package/manifest.json`，执行 `bun /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model`，从固定 revision 下载并编译模型资产（校验 bytes 与 SHA-256），随后删除临时脚本/manifest。本包复制到 `/opt/pi-skills-defer`（含 `test/fixtures/trigger-eval.json`），并通过 `pi install` 配置进 `/root/.pi/agent`；同时写入 `models.json`（`openrouter-free` provider：`api: "openai-responses"`、`baseUrl: "https://openrouter.ai/api/v1"`、模型 `openrouter/free`、`contextWindow: 200000`、`apiKey: "$OPENROUTER_API_KEY"`）并将默认模型设为 `openrouter-free/openrouter/free`。全局 ECC 技能用于交互式手动测试；行为测试使用每用例隔离的 `HOME` 与 agent 目录，不会读取它们，语义场景通过 `MODEL_DIR`（默认 `/opt/pi-skills-defer-model`）使用镜像内模型。
+pi 的 CLI 入口 shebang 是 `#!/usr/bin/env node`，而 `oven/bun` 镜像没有 node，因此镜像把生成的 symlink 替换为一个小 wrapper，用 `bun --no-install` 直接运行同一 CLI bundle；同时设置 `ENV NODE_PATH=/root/.bun/install/global/node_modules`，让容器内无本地 `node_modules` 的脚本可从全局安装解析依赖，容器内脚本调用统一带 `--no-install` 以避免网络自动安装。随后复制 `model-package/scripts/prepare-assets.mjs` 与 `model-package/manifest.json`，执行 `bun --no-install /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model`，从固定 revision 下载并编译模型资产（校验 bytes 与 SHA-256），随后删除临时脚本/manifest。本包复制到 `/opt/pi-skills-defer`（含 `test/behavior/`、`test/release/` 与 `test/fixtures/trigger-eval.json`），并通过 `pi install` 配置进 `/root/.pi/agent`；同时写入 `models.json`（`openrouter-free` provider：`api: "openai-responses"`、`baseUrl: "https://openrouter.ai/api/v1"`、模型 `openrouter/free`、`contextWindow: 200000`、`apiKey: "$OPENROUTER_API_KEY"`）并将默认模型设为 `openrouter-free/openrouter/free`。全局 ECC 技能用于交互式手动测试；行为测试使用每用例隔离的 `HOME` 与 agent 目录，不会读取它们，语义场景通过 `MODEL_DIR`（默认 `/opt/pi-skills-defer-model`）使用镜像内模型。因 wrapper 使用 `--no-install`，手工 TUI / `run-real.mjs` 如需测语义模型，须显式配置 `modelDir: "/opt/pi-skills-defer-model"`（例如 `/skills setting modelDir /opt/pi-skills-defer-model`）。
 
 ### 运行核心对比测试
 
 ```bash
 mkdir -p test/behavior/artifacts
-podman run --rm \
+podman run --rm --network=none \
   -e CAPTURE_DIR=/artifacts/captures \
   -e REPORT_PATH=/artifacts/report.json \
   -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
   pi-skills-defer-behavior:local
 ```
 
+`podman build` 仍需网络访问以安装依赖与生成模型资产；默认 `podman run --network=none` 用操作系统级断网证明行为测试离线执行。
+
 产物写入 `test/behavior/artifacts/`（已加入 `.gitignore`）：
 
 - `report.json`：场景/probe 结果、pi 版本、捕获文件索引；
 - `captures/`：每次 CLI 调用的原始 provider 请求体。
 
-当前核心场景 40 项，覆盖：
+当前脚本包含 46 项核心场景；2026-12-20 记录了扩展前 40/40 基线，2026-12-23 重建镜像后离线运行 `report.json`（`checkedAt: 2026-12-23T11:47:38.529Z`）为 46/46 通过、3/3 strict probes 通过、`ok: true`、退出码 0；此前 2026-12-23 本地运行的 41 通过、5 失败、`ok: false` 记录作为历史保留，覆盖：
 
 - settings 包加载与 `skills_search` 工具注册；
 - `enabled:false` 与 baseline 原始请求体逐字节一致；
@@ -101,8 +105,9 @@ podman run --rm \
 - `skills_search` 命中、触发词、默认技能排除、空命中、结果只追加在消息尾部；
 - usage 成功/失败/baseDir/`/skill:`；
 - print/JSON/RPC 命令输出通道（非 UI 提示只走 stderr：print 的 stdout 为空，JSON 的 stdout 保持合法 JSONL）；
-- print/JSON 的 `setting`/`pin`/`auto`/`defer`/`show`、未就绪指引与每会话未就绪警告（仅每会话警告带 `[pi-skills-defer]` 前缀；JSON stdout 不含插件文本）；
-- RPC `setting` 写配置但当前实例保持 passthrough、RPC 与 print 的 `pin` 补齐目录后的 reload 提示、RPC 菜单（filter/search/clear/pin/失败）；
+- print/JSON 的 `setting` 四形态（14 项全量列表、`<key> <value...>` 任意字段、`modelDir` 空格路径与 `null`、旧策略语法）、非法值与 `newSkillDefaultPin null` 拒绝、`pin`/`auto`/`defer`/`show`、未就绪指引与每会话未就绪警告（仅每会话警告带 `[pi-skills-defer]` 前缀；JSON stdout 不含插件文本）；
+- RPC `setting` 写配置但当前实例保持 passthrough、RPC 设置菜单（字段列表与 pending、布尔/数字/空串取消、`modelDir` 两步选择、外层/内层取消）、损坏配置 fail-fast、`enabled:false` 下仅 `setting` 可写、`/skills reset` 的 print 与 RPC select/confirm（Yes/No/Cancel、历史 pin 保留、空 visible）；RPC 与 print 的 `pin` 补齐目录后的 reload 提示、RPC 技能菜单（filter/search/clear/pin/失败）；
+- pi 1.10.0 宿主导出兼容检查（`SettingsList`/`Input` 及其方法）；
 - RPC `compact` 后的 epoch 重算与同会话内不自动晋升；
 - pin/auto、session switch（`new_session` 触发 session_start epoch 并刷盘）、技能集结构变化（含新增无 pin 技能触发 passthrough 与警告）；
 - 两次独立 CLI 调用的原始请求体逐字节一致；
@@ -125,23 +130,23 @@ custom 消息负例、`/reload`/resume/fork 与 `context_edit` 去重由 `test/e
 - `strict: true` 的 probe 若发现偏差会让 runner 以非零退出码结束；
 - 非 strict probe 记录观察到的设计歧义/风险，不决定退出码。
 
-当前结果：40/40 核心场景通过；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）全部以 `strict: true` 通过，`report.json.ok === true`，默认退出码 0。
+已记录结果（2026-12-23，pi 1.10.0，`checkedAt: 2026-12-23T11:47:38.529Z`）：在 `--network=none` 下 46/46 核心场景通过、3/3 strict probes 通过、`report.json.ok === true`、退出码 0；3 个 probe（L1 短查询、deferred 渲染顺序、相对路径 usage）均以 `strict: true` 通过。此前 2026-12-23 本地运行记录为 41 通过、5 失败（4 项 harness timeout + 1 项精确 stderr 断言不匹配），该历史记录与 2026-12-20 扩展前基线（40/40 核心场景通过、`report.json.ok === true`、默认退出码 0）一并保留。
 
 ### 语义评测门禁
 
-容器内运行同一份 331 技能与 `test/fixtures/trigger-eval.json`（6 条回放 + 51 条 CI 样本，含语义敏感正例与近阈值难负例）：
+容器内运行当前镜像的 332 技能（此前基线 331，重建时上游 ECC 新增 1 个）与 `test/fixtures/trigger-eval.json`（6 条回放 + 51 条 CI 样本，含语义敏感正例与近阈值难负例）：
 
 ```bash
-podman run --rm \
+podman run --rm --network=none \
   -e MODEL_DIR=/opt/pi-skills-defer-model \
   -e EVAL_SKILLS_DIR=/root/.agents/skills \
   -e REPORT_PATH=/artifacts/semantic-eval.json \
   -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
   pi-skills-defer-behavior:local \
-  bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
+  bun --no-install /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
 ```
 
-报告写入 `test/behavior/artifacts/semantic-eval.json`：`ok`、`state`/`stateReady`、模型元数据、`deferredTargets`（fixture 引用的技能均在 deferred 集）、`loadMs`/`loadMsBudgetMs`、`indexMs`、RSS 基线与增量、短子句与 #14 encode p50/p95/p99、`replay` 明细、`ciSamples` 通过数、`gates`、`warnings`。评测复用 `extractTriggers` 与 `buildTriggerCandidates`。当前结果（2026-12-20，容器内）：`ok: true`、331 技能 / 323 deferred、`deferredTargets.missing=[]`、loadMs 57.88（≤3000）、indexMs 34.59、RSS 增量 54.44 MB（≤100）、短子句 p50 0.0016 / p95 0.0039 / p99 0.0105 ms（≤1/≤2）、#14 整句 p50 0.0174 / p95 0.0377 / p99 0.0639 ms（≤5）、回放 6/6（#5 L1 `exa-search`、#10/#12/#20 空、#14 `api-design` full + `kotlin-patterns`/`continuous-learning` nameOnly、#22 与 L2 一致）、CI 51/51。
+报告写入 `test/behavior/artifacts/semantic-eval.json`：`ok`、`state`/`stateReady`、模型元数据、`deferredTargets`（fixture 引用的技能均在 deferred 集）、`loadMs`/`loadMsBudgetMs`、`indexMs`、RSS 基线与增量、短子句与 #14 encode p50/p95/p99、`replay` 明细、`ciSamples` 通过数、`gates`、`warnings`。评测复用 `extractTriggers` 与 `buildTriggerCandidates`。当前结果（2026-12-23，容器内离线，`checkedAt: 2026-12-23T11:47:44.138Z`）：`ok: true`、332 技能 / 324 deferred（重建镜像新增 1 个上游 ECC 技能；此前记录为 331/323）、`deferredTargets.missing=[]`、loadMs 130.35（≤3000）、indexMs 61.7、RSS 增量 57.52 MB（≤100）、短子句 p50 0.0057 / p95 0.0119 / p99 0.0269 ms（≤1/≤2）、#14 整句 p50 0.0495 / p95 0.0805 / p99 0.1032 ms（≤5）、回放 6/6（#5 L1 `exa-search`、#10/#12/#20 空、#14 `api-design` full + `kotlin-patterns`/`continuous-learning` nameOnly、#22 与 L2 一致）、CI 51/51。
 
 ## 4. TUI 手工验收清单
 
@@ -155,6 +160,10 @@ TUI 自定义组件由 `test/skills-ui.test.ts` 以假 `tui`/`keybindings` 覆�
 4. 在列表按 `Enter` 打开操作菜单（`Pin to default` / `Pin to auto` / `Pin to deferred` / `Show description` / `Back`）：执行任一 pin 后显示通知 `<name> pinned to <pin>.` 并重新打开列表，filter/query 保持不变；`Show description` 显示 `name`、描述与路径后返回；`Back` 或取消返回列表。
 5. 写盘失败（例如把 `data.json` 替换为目录）后执行 pin：显示 `The pin was not saved: <message>` 且回到列表，不声称成功。
 6. 未就绪状态下启动会话：每次会话最多提示一次 `Skills catalog is not ready yet. Run /skills to finish setup.`，pi 原生技能列表保持不变；`/skills` 进入 S1/S2/S3 引导对话框，完成后提示 `Setup saved. Run /reload to apply the changes.`，输入 `/reload` 后才生效。
+7. 输入 `/skills setting`：打开 `SettingsList`，14 项按固定顺序平铺，搜索只匹配键名；`Enter` 循环布尔/枚举项，数字与 `modelDir` 打开预填当前值的子菜单；写入后描述更新为 `Saved <saved>, active <active>, reload pending.` 并提示 `/reload`；子菜单 `Esc` 只关闭子菜单，主列表 `Esc` 退出。
+8. 让写入失败（例如临时把 `config.json` 设为只读或替换目录）：设置页把该项恢复到提交前显示值并保持页面可用，提示 `The setting was not saved: <message>`；若 `config.json` 是损坏 JSON 或版本不符，打开 `/skills setting` 直接 fail-fast 并显示修复指引，不展示默认值；权限/IO 错误不显示修复指引。
+9. 在 RPC 模式执行 `/skills setting`：字段列表含 pending 标注；数值项 title 含当前值/范围/默认值、placeholder 为当前保存值，空串或取消回到字段列表；`modelDir` 先选 `Set path...` / `Use default (null)`，空串取消不清空；外层取消退出命令。
+10. 执行 `/skills reset`：无参数时先选 pin，再确认 `Reset all N visible skills to "<pin>"?`；Yes 写盘，No/Cancel/Esc 不写盘；显式参数跳过确认；`enabled: false` 时返回 disabled warning，而 `/skills setting` 仍可重新开启。
 
 更细的容器测试说明见 [`behavior/README.md`](behavior/README.md)。
 
@@ -171,7 +180,7 @@ TUI 自定义组件由 `test/skills-ui.test.ts` 以假 `tui`/`keybindings` 覆�
 ```bash
 test/behavior/run-with-openrouter.sh \
   pi-skills-defer-behavior:local \
-  bun /opt/pi-skills-defer/test/behavior/run-real.mjs
+  bun --no-install /opt/pi-skills-defer/test/behavior/run-real.mjs
 ```
 
 实现文件：
@@ -184,7 +193,7 @@ test/behavior/run-with-openrouter.sh \
 
 ## 6. 发布验证与干预审计（显式运行）
 
-`test/release/` 提供面向发布评估的三组 A/B 对照（Control vs 纯词法 vs 词法+语义）与后处理干预审计账单（上下文瘦身量化、KV-Cache SHA-256 前缀校验、无副作用证明、`Treatment B − Treatment A` 归因与逐轮 Trace）。
+`test/release/` 提供面向发布评估的三组 A/B 对照（Control vs 纯词法 vs 词法+语义）、全量 ECC 规模 `/skills setting` 与 `/skills reset` 管理命令探针，以及后处理干预审计账单（上下文瘦身量化、KV-Cache SHA-256 前缀校验、8 项无副作用证明、`Treatment B − Treatment A` 归因与逐轮 Trace）；4 个容器运行阶段均使用 `--network=none` + `bun --no-install` 离线执行。
 
 该流水线**仅限显式运行**，不纳入开发期 `bun run test` / `tsc --noEmit` / 默认镜像 `CMD`。说明与命令见 [`release/README.md`](release/README.md)。
 

@@ -1,24 +1,29 @@
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./atomic.ts";
-import { isPinValue, type Config, type PinValue, type RenderMode } from "./types.ts";
+import {
+	DEFAULT_CONFIG,
+	SETTING_DEFINITIONS,
+	type ConfigPatch,
+	type SettingKey,
+} from "./config-schema.ts";
+import {
+	isSettingKey,
+	planConfigUpdate,
+	validateSettingValue,
+} from "./settings.ts";
+import { isPinValue, type Config, type RenderMode } from "./types.ts";
 
-export const DEFAULT_CONFIG: Config = {
-	version: 1,
-	enabled: true,
-	renderMode: "separate",
-	defaultSkillCount: 8,
-	protectionDays: 7,
-	halfLifeDays: 30,
-	triggerThreshold: 0.6,
-	maxSearchResults: 3,
-	maxSearchResultsHardLimit: 8,
-	queryMaxChars: 2000,
-	newSkillDefaultPin: null,
-	updateFullSkillCount: 3,
-	semanticEnabled: true,
-	modelDir: null,
-	semanticThreshold: 0.6,
-};
+export { DEFAULT_CONFIG };
+
+export interface ConfigWriteResult {
+	config: Config;
+	updates: ConfigPatch;
+	changedKeys: SettingKey[];
+}
+
+export type ConfigFileView =
+	| { status: "ok" | "missing"; config: Config; warnings?: string[] }
+	| { status: "error"; error: string; repair: boolean };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
@@ -100,15 +105,101 @@ export function resolveConfig(raw: unknown): Config {
 	};
 }
 
+function configWarnings(record: Record<string, unknown>, resolved: Config): string[] {
+	const warnings: string[] = [];
+	const unknown = Object.keys(record)
+		.filter((key) => key !== "version" && !isSettingKey(key))
+		.sort();
+	if (unknown.length > 0) {
+		warnings.push(`Unknown config.json keys are ignored: ${unknown.join(", ")}.`);
+	}
+	const normalized = SETTING_DEFINITIONS.filter(
+		(definition) =>
+			Object.prototype.hasOwnProperty.call(record, definition.key) &&
+			record[definition.key] !== resolved[definition.key],
+	).map((definition) => definition.key);
+	if (normalized.length > 0) {
+		warnings.push(`config.json values were normalized on read: ${normalized.join(", ")}.`);
+	}
+	return warnings;
+}
+
 /**
- * Write `newSkillDefaultPin` to `config.json` atomically.
+ * Read `config.json` into a discriminated view.
+ *
+ * Corrupt JSON, non-object payloads and foreign versions fail with `repair:
+ * true`, while permission/IO errors keep `repair: false` so the caller does
+ * not tell the user to delete a file it could not read.
+ */
+export function readConfigFile(path: string): ConfigFileView {
+	let raw: string;
+	try {
+		raw = readFileSync(path, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+			return { status: "missing", config: { ...DEFAULT_CONFIG } };
+		}
+		return {
+			status: "error",
+			error: `Could not read config.json: ${errorMessage(error)}`,
+			repair: false,
+		};
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (error) {
+		return {
+			status: "error",
+			error: `config.json is not valid JSON: ${errorMessage(error)}`,
+			repair: true,
+		};
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		return {
+			status: "error",
+			error: "config.json must contain a JSON object.",
+			repair: true,
+		};
+	}
+	const record = parsed as Record<string, unknown>;
+	if (Object.prototype.hasOwnProperty.call(record, "version") && record.version !== 1) {
+		return {
+			status: "error",
+			error: `Unsupported config.json version: ${String(record.version)}. Expected version 1.`,
+			repair: true,
+		};
+	}
+
+	const resolved = resolveConfig(record);
+	const warnings = configWarnings(record, resolved);
+	if (warnings.length > 0) {
+		return { status: "ok", config: resolved, warnings };
+	}
+	return { status: "ok", config: resolved };
+}
+
+/**
+ * Validate and write one config field atomically.
  *
  * The raw JSON object is preserved (including unknown keys and a missing
- * `version`), and a corrupt or foreign-versioned file is never overwritten.
+ * `version`), the write is planned against the latest parsed disk state, and
+ * a corrupt or foreign-versioned file is never overwritten.
  */
-export function writeNewSkillDefaultPin(path: string, value: PinValue): void {
-	if (!isPinValue(value)) {
+export function writeConfigFields(
+	path: string,
+	key: SettingKey,
+	value: Config[SettingKey],
+): ConfigWriteResult {
+	if (typeof key !== "string" || !isSettingKey(key)) {
+		throw new Error(`Internal error: Unknown setting: ${String(key)}.`);
+	}
+	if (key === "newSkillDefaultPin" && !isPinValue(value)) {
 		throw new Error(`Internal error: Invalid newSkillDefaultPin value: ${String(value)}.`);
+	}
+	if (!validateSettingValue(key, value).ok) {
+		throw new Error(`Internal error: Invalid ${key} value: ${String(value)}.`);
 	}
 
 	let raw: string | undefined;
@@ -122,10 +213,8 @@ export function writeNewSkillDefaultPin(path: string, value: PinValue): void {
 		}
 	}
 
-	let next: Record<string, unknown>;
-	if (raw === undefined) {
-		next = { version: 1, newSkillDefaultPin: value };
-	} else {
+	let record: Record<string, unknown> | undefined;
+	if (raw !== undefined) {
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(raw);
@@ -135,18 +224,29 @@ export function writeNewSkillDefaultPin(path: string, value: PinValue): void {
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 			throw new Error("config.json must contain a JSON object.");
 		}
-		const record = parsed as Record<string, unknown>;
+		record = parsed as Record<string, unknown>;
 		if (Object.prototype.hasOwnProperty.call(record, "version") && record.version !== 1) {
 			throw new Error(`Unsupported config.json version: ${String(record.version)}. Expected version 1.`);
 		}
-		next = { ...record, newSkillDefaultPin: value };
 	}
+
+	const base: Record<string, unknown> = record ?? { version: 1 };
+	const latest = resolveConfig(base);
+	const plan = planConfigUpdate(latest, key, value);
+	if (!plan.ok) throw new Error(plan.error);
+	const next: Record<string, unknown> = { ...base, ...plan.updates };
 
 	try {
 		writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
 	} catch (error) {
 		throw new Error(`Could not write config.json: ${errorMessage(error)}`);
 	}
+
+	return {
+		config: resolveConfig(next),
+		updates: plan.updates,
+		changedKeys: plan.changedKeys,
+	};
 }
 
 /** True when a config write failed because the file is corrupt or foreign-versioned. */

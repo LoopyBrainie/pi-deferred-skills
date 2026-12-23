@@ -1,7 +1,9 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_CONFIG } from "../src/config.ts";
+import { DEFAULT_CONFIG, type ConfigWriteResult } from "../src/config.ts";
+import type { ConfigPatch, SettingKey } from "../src/config-schema.ts";
 import {
+	overflowWarning,
 	planSetup,
 	renderSetupGuidance,
 	runSetupFlow,
@@ -40,6 +42,17 @@ function createContext(responses: Array<string | undefined>) {
 	return { ctx, calls, select };
 }
 
+function configWriteResult(
+	key: SettingKey,
+	value: Config[SettingKey],
+): ConfigWriteResult {
+	return {
+		config: { ...DEFAULT_CONFIG, [key]: value } as Config,
+		updates: { [key]: value } as ConfigPatch,
+		changedKeys: [key],
+	};
+}
+
 function createState(overrides: Partial<SetupState> = {}) {
 	const events: Array<{ type: string; payload?: unknown }> = [];
 	const state: SetupState = {
@@ -47,8 +60,9 @@ function createState(overrides: Partial<SetupState> = {}) {
 		setPins: vi.fn(async (entries) => {
 			events.push({ type: "setPins", payload: entries });
 		}),
-		setNewSkillDefaultPin: vi.fn(async (value) => {
+		updateConfig: vi.fn((key: SettingKey, value: Config[SettingKey]) => {
 			events.push({ type: "setPolicy", payload: value });
+			return configWriteResult(key, value);
 		}),
 		isReady: vi.fn(() => false),
 		notify: vi.fn((message, level) => {
@@ -319,7 +333,7 @@ describe("runSetupFlow", () => {
 	it("S1 reports a config failure and writes no pins", async () => {
 		const { ctx } = createContext(["auto", "auto"]);
 		const { state, events } = createState({
-			setNewSkillDefaultPin: vi.fn(async () => {
+			updateConfig: vi.fn(() => {
 				throw new Error("disk full");
 			}),
 		});
@@ -337,7 +351,7 @@ describe("runSetupFlow", () => {
 	it("S1 adds the repair guidance for a corrupt config", async () => {
 		const { ctx } = createContext(["auto", "auto"]);
 		const { state, events } = createState({
-			setNewSkillDefaultPin: vi.fn(async () => {
+			updateConfig: vi.fn(() => {
 				throw new Error("config.json is not valid JSON: Unexpected token");
 			}),
 		});
@@ -369,7 +383,7 @@ describe("runSetupFlow", () => {
 		const result = await runSetupFlow(ctx, state, s1Plan());
 
 		expect(result).toBe(false);
-		expect(state.setNewSkillDefaultPin).toHaveBeenCalledWith("auto");
+		expect(state.updateConfig).toHaveBeenCalledWith("newSkillDefaultPin", "auto");
 		expect(events).toEqual([
 			{ type: "setPolicy", payload: "auto" },
 			{ type: "latch" },
@@ -423,7 +437,7 @@ describe("runSetupFlow", () => {
 		const result = await runSetupFlow(ctx, state, plan);
 
 		expect(result).toBe(false);
-		expect(state.setNewSkillDefaultPin).not.toHaveBeenCalled();
+		expect(state.updateConfig).not.toHaveBeenCalled();
 		expect(state.setPins).not.toHaveBeenCalled();
 		expect(events).toEqual([
 			{ type: "latch" },
@@ -437,7 +451,7 @@ describe("runSetupFlow", () => {
 		const plan = planSetup(visible, store, config());
 		const { ctx } = createContext(["auto"]);
 		const { state, events } = createState({
-			setNewSkillDefaultPin: vi.fn(async () => {
+			updateConfig: vi.fn(() => {
 				throw new Error("config.json is not valid JSON: Unexpected token");
 			}),
 		});
@@ -473,7 +487,7 @@ describe("runSetupFlow", () => {
 		const result = await runSetupFlow(ctx, state, plan);
 
 		expect(result).toBe(false);
-		expect(state.setNewSkillDefaultPin).toHaveBeenCalledWith("auto");
+		expect(state.updateConfig).toHaveBeenCalledWith("newSkillDefaultPin", "auto");
 		expect(events).toEqual([
 			{ type: "setPolicy", payload: "auto" },
 			{ type: "latch" },
@@ -518,7 +532,7 @@ describe("runSetupFlow", () => {
 				options: ["Apply", "Cancel"],
 			},
 		]);
-		expect(state.setNewSkillDefaultPin).not.toHaveBeenCalled();
+		expect(state.updateConfig).not.toHaveBeenCalled();
 		expect(events[0]).toEqual({
 			type: "setPins",
 			payload: [{ name: "gamma", pin: "default" }],
@@ -574,7 +588,7 @@ describe("runSetupFlow", () => {
 
 			expect(result).toBe(false);
 			expect(state.setPins).not.toHaveBeenCalled();
-			expect(state.setNewSkillDefaultPin).not.toHaveBeenCalled();
+			expect(state.updateConfig).not.toHaveBeenCalled();
 			expect(events).toEqual([
 				{ type: "latch" },
 				{ type: "notify", payload: { message: "Setup canceled. No changes were saved.", level: "warning" } },
@@ -615,5 +629,39 @@ describe("runSetupFlow", () => {
 		expect(result).toBe(false);
 		expect(calls).toEqual([]);
 		expect(events).toEqual([]);
+	});
+
+	it("rejects an invalid policy value returned by the host dialog", async () => {
+		const { ctx } = createContext(["bogus"]);
+		const { state, events } = createState();
+
+		const result = await runSetupFlow(ctx, state, s1Plan());
+
+		expect(result).toBe(false);
+		expect(state.updateConfig).not.toHaveBeenCalled();
+		expect(state.setPins).not.toHaveBeenCalled();
+		expect(events).toEqual([
+			{ type: "latch" },
+			{
+				type: "notify",
+				payload: { message: "Setup canceled. No changes were saved.", level: "warning" },
+			},
+		]);
+	});
+});
+
+describe("overflowWarning", () => {
+	it("warns when the final default count is positive and reaches the budget", () => {
+		expect(overflowWarning(0, 8)).toBeUndefined();
+		expect(overflowWarning(2, 8)).toBeUndefined();
+		expect(overflowWarning(8, 8)).toBe(
+			"With 8 default-pinned skills, defaultSkillCount (8) leaves no slots for auto skills; all explicit default pins are kept.",
+		);
+		expect(overflowWarning(9, 8)).toBe(
+			"With 9 default-pinned skills, defaultSkillCount (8) leaves no slots for auto skills; all explicit default pins are kept.",
+		);
+		expect(overflowWarning(1, 0)).toBe(
+			"With 1 default-pinned skills, defaultSkillCount (0) leaves no slots for auto skills; all explicit default pins are kept.",
+		);
 	});
 });

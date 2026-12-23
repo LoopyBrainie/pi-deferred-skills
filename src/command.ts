@@ -1,33 +1,62 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Classification } from "./catalog.ts";
-import { isConfigRepairError } from "./config.ts";
-import { planSetup, renderSetupGuidance, runSetupFlow, type SetupState } from "./guide.ts";
+import {
+	isConfigRepairError,
+	type ConfigFileView,
+	type ConfigWriteResult,
+} from "./config.ts";
+import { SETTING_DEFINITIONS, type SettingKey } from "./config-schema.ts";
+import {
+	overflowWarning,
+	planSetup,
+	renderSetupGuidance,
+	runSetupFlow,
+	type SetupState,
+} from "./guide.ts";
+import { formatAllSettings, formatSettingQuery, isSettingKey } from "./settings.ts";
+import {
+	commitSettingChange,
+	formatSettingSetMessage,
+	reportConfigReadError,
+	runRpcSettings,
+	runTuiSettings,
+	type SettingsUiState,
+} from "./settings-ui.ts";
 import {
 	runRpcSkillsMenu,
 	runTuiSkillsList,
 	type SkillRow,
 	type SkillsUiState,
 } from "./skills-ui.ts";
-import { isPinValue, type Config, type PinValue, type SkillInfo, type StoreData } from "./types.ts";
+import {
+	isPinValue,
+	PIN_VALUES,
+	type Config,
+	type PinValue,
+	type SkillInfo,
+	type StoreData,
+} from "./types.ts";
 
 export interface SkillsCommandState {
 	visible: SkillInfo[];
 	getStore: () => StoreData;
 	getConfig: () => Config;
+	getSavedConfigView: () => ConfigFileView;
+	getRunningConfig: () => Config;
 	enabled: boolean;
 	isPassthrough: () => boolean;
 	isReady: () => boolean;
 	getClassification: () => Classification;
 	getRows: () => SkillRow[];
 	setPins: (entries: ReadonlyArray<{ name: string; pin: PinValue }>) => Promise<void>;
-	setNewSkillDefaultPin: (value: PinValue) => Promise<void>;
+	updateConfig: (key: SettingKey, value: Config[SettingKey]) => ConfigWriteResult;
 	latchPassthrough: () => void;
 	markIncompleteNotified: () => void;
 }
 
-const SUBCOMMANDS = ["list", "pin", "auto", "defer", "show", "setting"];
+const SUBCOMMANDS = ["list", "pin", "auto", "defer", "show", "setting", "reset"];
 
-const POLICY_OPTIONS = ["auto", "default", "deferred"];
+const REPAIR_GUIDANCE = "Fix or remove config.json, run /reload, and retry /skills.";
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -138,7 +167,7 @@ async function handleNoArgs(ctx: ExtensionCommandContext, state: SkillsCommandSt
 			const setupState: SetupState = {
 				defaultSkillCount: state.getConfig().defaultSkillCount,
 				setPins: (entries) => state.setPins(entries),
-				setNewSkillDefaultPin: (value) => state.setNewSkillDefaultPin(value),
+				updateConfig: (key, value) => state.updateConfig(key, value),
 				isReady: state.isReady,
 				notify: (message, level) => emit(ctx, message, level ?? "info"),
 				latchPassthrough: state.latchPassthrough,
@@ -160,60 +189,164 @@ async function handleNoArgs(ctx: ExtensionCommandContext, state: SkillsCommandSt
 	await handleInteractiveList(ctx, state);
 }
 
+function invalidSettingMessage(argument: string): string {
+	const keys = SETTING_DEFINITIONS.map((definition) => definition.key).join(", ");
+	return `Invalid setting "${argument}". Valid settings: ${keys}.`;
+}
+
+function emitSettingFailure(
+	ctx: ExtensionCommandContext,
+	result: { error: string; repair: boolean },
+): void {
+	emit(ctx, `The setting was not saved: ${result.error}`, "error");
+	if (result.repair) emit(ctx, REPAIR_GUIDANCE, "warning");
+}
+
 async function handleSetting(
 	ctx: ExtensionCommandContext,
 	state: SkillsCommandState,
 	argument: string,
 	tokenCount: number,
+	tokens: readonly string[],
 ): Promise<void> {
-	if (tokenCount > 1) {
-		emit(ctx, "Usage: /skills setting <auto|default|deferred>.", "error");
+	const view = state.getSavedConfigView();
+	const uiState: SettingsUiState = {
+		getSavedConfigView: () => state.getSavedConfigView(),
+		getRunningConfig: () => state.getRunningConfig(),
+		updateConfig: (key, value) => state.updateConfig(key, value),
+		markIncompleteNotified: () => state.markIncompleteNotified(),
+		notify: (message, level) => emit(ctx, message, level ?? "info"),
+	};
+
+	if (view.status === "error") {
+		reportConfigReadError(view, uiState.notify);
 		return;
 	}
 
-	let value: PinValue;
 	if (tokenCount === 0) {
-		if (!ctx.hasUI) {
-			const policy = state.getConfig().newSkillDefaultPin;
+		if (ctx.mode === "tui") {
+			await runTuiSettings(ctx, uiState, view);
+			return;
+		}
+		if (ctx.hasUI) {
+			await runRpcSettings(ctx, uiState, view);
+			return;
+		}
+		reportConfigReadError(view, uiState.notify);
+		emit(ctx, formatAllSettings(view.config, state.getRunningConfig()), "info");
+		return;
+	}
+
+	reportConfigReadError(view, uiState.notify);
+	const saved = view.config;
+	const active = state.getRunningConfig();
+
+	if (tokenCount === 1) {
+		if (isPinValue(argument)) {
+			const result = commitSettingChange(uiState, saved, "newSkillDefaultPin", argument);
+			if (!result.ok) {
+				emitSettingFailure(ctx, result);
+				return;
+			}
 			emit(
 				ctx,
-				policy !== null
-					? `Current default pin for new skills: ${policy}.`
-					: "Current default pin for new skills: unset. Use /skills setting <auto|default|deferred>.",
+				`${formatSettingSetMessage(result.updates, result.nextSaved)} Run /reload to apply the changes.`,
 				"info",
 			);
 			return;
 		}
-		const selected = await ctx.ui.select(
-			"Choose the default pin for newly discovered skills:",
-			POLICY_OPTIONS,
-		);
-		if (selected === undefined) return;
-		value = selected as PinValue;
-	} else {
-		if (argument !== "auto" && argument !== "default" && argument !== "deferred") {
-			emit(ctx, `Invalid default pin "${argument}". Use auto, default, or deferred.`, "error");
+		if (isSettingKey(argument)) {
+			emit(ctx, formatSettingQuery(argument, saved, active), "info");
 			return;
 		}
-		value = argument;
-	}
-
-	try {
-		await state.setNewSkillDefaultPin(value);
-	} catch (error) {
-		emit(ctx, `The setting was not saved: ${errorMessage(error)}`, "error");
-		if (isConfigRepairError(error)) {
-			emit(ctx, "Fix or remove config.json, run /reload, and retry /skills.", "warning");
-		}
+		emit(ctx, invalidSettingMessage(argument), "error");
 		return;
 	}
 
-	state.markIncompleteNotified();
+	const key = tokens[1] ?? "";
+	if (!isSettingKey(key)) {
+		emit(ctx, invalidSettingMessage(key), "error");
+		return;
+	}
+	const raw = tokens.slice(2).join(" ").trim();
+	const result = commitSettingChange(uiState, saved, key, raw);
+	if (!result.ok) {
+		emitSettingFailure(ctx, result);
+		return;
+	}
 	emit(
 		ctx,
-		`Default pin for new skills set to ${value}. Run /reload to apply the setting.`,
+		`${formatSettingSetMessage(result.updates, result.nextSaved)} Run /reload to apply the changes.`,
 		"info",
 	);
+}
+
+async function handleReset(
+	ctx: ExtensionCommandContext,
+	state: SkillsCommandState,
+	argument: string,
+	tokenCount: number,
+): Promise<void> {
+	const usage = "Usage: /skills reset <auto|default|deferred>.";
+	if (tokenCount > 1 || (tokenCount === 1 && !isPinValue(argument))) {
+		emit(ctx, usage, "error");
+		return;
+	}
+	if (tokenCount === 0 && !ctx.hasUI) {
+		emit(ctx, usage, "error");
+		return;
+	}
+	if (state.visible.length === 0) {
+		emit(ctx, "No visible skills to reset.", "info");
+		return;
+	}
+
+	let pin: PinValue;
+	if (tokenCount === 1) {
+		if (!isPinValue(argument)) {
+			emit(ctx, usage, "error");
+			return;
+		}
+		pin = argument;
+	} else {
+		const count = state.visible.length;
+		const selected = await ctx.ui.select(
+			`Choose a pin for all ${count} visible skills:`,
+			[...PIN_VALUES],
+		);
+		if (selected === undefined || !isPinValue(selected)) return;
+		const confirmed = await ctx.ui.confirm(
+			"Reset skills",
+			`Reset all ${count} visible skills to "${selected}"?`,
+		);
+		if (!confirmed) return;
+		pin = selected;
+	}
+
+	try {
+		await state.setPins(state.visible.map((skill) => ({ name: skill.name, pin })));
+	} catch (error) {
+		emit(ctx, `The pin was not saved: ${errorMessage(error)}`, "error");
+		return;
+	}
+
+	const count = state.visible.length;
+	if (pin === "default") {
+		const warning = overflowWarning(count, state.getConfig().defaultSkillCount);
+		if (warning) emit(ctx, warning, "warning");
+	}
+	let message = `All ${count} visible skills pinned to ${pin}.`;
+	if (state.isPassthrough() && state.isReady()) {
+		message += " Run /reload to apply the changes.";
+		state.markIncompleteNotified();
+	} else if (
+		state.isPassthrough() &&
+		state.getConfig().newSkillDefaultPin === null
+	) {
+		message +=
+			" Set the default pin for new skills with /skills setting <auto|default|deferred> before /reload.";
+	}
+	emit(ctx, message, "info");
 }
 
 /** Handle the `/skills` command. */
@@ -222,19 +355,20 @@ export async function handleSkillsCommand(
 	ctx: ExtensionCommandContext,
 	state: SkillsCommandState,
 ): Promise<void> {
-	if (!state.enabled) {
+	const trimmed = args.trim();
+	const tokens = trimmed === "" ? [] : trimmed.split(/\s+/);
+	const subcommand = tokens[0] ?? "";
+
+	if (!state.enabled && subcommand !== "setting") {
 		emit(ctx, "pi-skills-defer is disabled in its configuration.", "warning");
 		return;
 	}
 
-	const trimmed = args.trim();
 	if (trimmed === "") {
 		await handleNoArgs(ctx, state);
 		return;
 	}
 
-	const tokens = trimmed.split(/\s+/);
-	const subcommand = tokens[0] ?? "";
 	const argument = tokens.slice(1).join(" ").trim();
 	const tokenCount = tokens.length - 1;
 
@@ -285,7 +419,12 @@ export async function handleSkillsCommand(
 	}
 
 	if (subcommand === "setting") {
-		await handleSetting(ctx, state, argument, tokenCount);
+		await handleSetting(ctx, state, argument, tokenCount, tokens);
+		return;
+	}
+
+	if (subcommand === "reset") {
+		await handleReset(ctx, state, argument, tokenCount);
 		return;
 	}
 

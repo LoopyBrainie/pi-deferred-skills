@@ -26,9 +26,12 @@ messages → return a `custom` message (or nothing). At request construction,
 
 | Module | Exported symbols and contracts |
 |---|---|
-| `index.ts` | Default export `piSkillsDefer(pi: ExtensionAPI)`. Registers events `session_start`, `session_compact`, `before_agent_start`, `tool_result`, `agent_settled`, `session_shutdown`, and `context_with_system` (only when `config.enabled`). Registers tool `skills_search` (only when `config.enabled && config.newSkillDefaultPin !== null`) and command `/skills`. Constants `DATA_DIR_NAME = "pi-skills-defer"`, `SKILLS_COMMAND = "skills"`, `SEARCH_TOOL = "skills_search"`, `MAX_DESCRIPTION_CHARS = 1024`. |
+| `index.ts` | Default export `piSkillsDefer(pi: ExtensionAPI)`. Registers events `session_start`, `session_compact`, `before_agent_start`, `tool_result`, `agent_settled`, `session_shutdown`, and `context_with_system` (only when `config.enabled`). Registers tool `skills_search` (only when `config.enabled && config.newSkillDefaultPin !== null`) and command `/skills`. Command state exposes `getSavedConfigView`, `getRunningConfig` (factory-time raw config) and `updateConfig` (writes via `config.writeConfigFields`, updates `effectivePolicy` and calls `markIncompleteNotified()` when `newSkillDefaultPin` succeeds); re-exports `ConfigWriteResult`. Constants `DATA_DIR_NAME = "pi-skills-defer"`, `SKILLS_COMMAND = "skills"`, `SEARCH_TOOL = "skills_search"`, `MAX_DESCRIPTION_CHARS = 1024`. |
 | `types.ts` | `Tier`, `PinValue`, `PIN_VALUES`, `isPinValue`, `RenderMode`, `SkillInfo`, `UsageEntry`, `PinEntry`, `StoreData`, `Config`. |
-| `config.ts` | `DEFAULT_CONFIG`, `resolveConfig(raw)`, `writeNewSkillDefaultPin(path, value)`, `isConfigRepairError(error)`. |
+| `config-schema.ts` | Zero-I/O single source: `DEFAULT_CONFIG`, `RENDER_MODE_VALUES`, `SettingKey = Exclude<keyof Config, "version">`, `ConfigPatch`, `SettingKind`, `SettingDefinition` (with `default`, `label`, `description`), ordered `SETTING_DEFINITIONS` (14 fields) and `settingDefinitionOf(key)`. Reuses `PIN_VALUES` / `RenderMode`. |
+| `settings.ts` | Zero-I/O rules: `ParseSettingResult`, `PlanConfigUpdateResult`, `isSettingKey`, `parseSettingInput(key, raw)` (strict decimal grammar, fixed error messages), `validateSettingValue`, `planConfigUpdate(saved, key, value)` (cross-field clamp for `maxSearchResults` / `maxSearchResultsHardLimit`), `applyConfigUpdates`, `formatSettingValue`, `pendingKeys`, `formatSettingDescription`, `formatSettingQuery`, `formatAllSettings`. |
+| `settings-ui.ts` | `SettingsNotify`, `CommitSettingResult`, `SettingInputSubmenuOptions`, `SettingsUiState`, `reportConfigReadError`, `settingsListThemeFrom`, `commitSettingChange`, `formatSettingSetMessage`, `SettingInputSubmenu`, `runTuiSettings` (`pi-tui` `SettingsList` with search, 14 flat items, submenu `Input` prefilled from latest snapshot, rollback via `updateValue` + `invalidate` + `requestRender`), `runRpcSettings` (`select`/`input` loop, numeric placeholder + empty-cancel, two-step `modelDir`). |
+| `config.ts` | Re-exports `DEFAULT_CONFIG`; `resolveConfig(raw)`, `isConfigRepairError(error)`; `readConfigFile(path)` returning `ConfigFileView` (`ok`/`missing` with config + optional warnings; `error` without config, `repair` true only for JSON/object/version errors); `writeConfigFields(path, key, value)` with runtime whitelist/value validation, latest-disk replanning and atomic write, returning `ConfigWriteResult` (`config`, `updates`, `changedKeys`). |
 | `atomic.ts` | `writeFileAtomic(path, payload)`. |
 | `store.ts` | `StoreDelta`, `emptyDelta`, `emptyStore`, `readStore(path)`, `writeStore(path, data)`, `recordUse`, `markSeen`, `setPins`, `setPin`, `mergeDeltas`, `applyDelta`, `decayedScore`, `protectionBoost`, `scoreOf`. |
 | `lock.ts` | `LockOptions`, `withFileLock(lockPath, fn, options?)`. |
@@ -42,9 +45,9 @@ messages → return a `custom` message (or nothing). At request construction,
 | `semantic.ts` | Constants `READY_WAIT_TIMEOUT_MS = 1000`, `MAX_CONSECUTIVE_FAILURES = 3`, `HASH_CHUNK_BYTES = 1048576`; types `SemanticStatus`, `SemanticFailureReason`, `SemanticSkillEntry`, `SemanticRanking`, `SemanticManifest`, `SemanticModel`, `SemanticLoadResult`, `SemanticLoader`, `PrototypeIndex`, `SemanticRuntimeOptions`, `SemanticRuntime`, `ModelCandidate`; `CompactWordPiece`, `validateManifest`, `parseSafetensorsWeights`, `sha256Hex`, `defaultSemanticLoader`, `defaultResolvePackageManifest`, `resolveModelCandidates`, `embedText`, `buildPrototypeIndex`, `rankClause`, `createSemanticRuntime`. |
 | `triggers.ts` | `extractTriggers(content)`. Reads `triggers` / `aliases` from SKILL.md frontmatter via pi's `parseFrontmatter`; malformed frontmatter yields `[]`. |
 | `tracker.ts` | `detectSkillUsage(skills, toolName, args, cwd?)`. |
-| `guide.ts` | `SetupPlan`, `SetupState`, `planSetup(visible, store, config)`, `renderSetupGuidance(plan, store)`, `runSetupFlow(ctx, state, plan)`. |
+| `guide.ts` | `SetupPlan`, `SetupState` (uses `updateConfig(key, value)`, no `setNewSkillDefaultPin`), `planSetup(visible, store, config)`, `renderSetupGuidance(plan, store)`, `overflowWarning(finalDefaultCount, defaultSkillCount)`, `runSetupFlow(ctx, state, plan)`. |
 | `skills-ui.ts` | `FilterValue`, `SkillRow`, `SkillsUiState`, `TuiListResult`, `SkillsListOptions`, `formatSkillRow`, `filterSkills`, `searchSkills`, `SkillsListComponent`, `runTuiSkillsList`, `runRpcSkillsMenu`. |
-| `command.ts` | `SkillsCommandState`, `handleSkillsCommand(args, ctx, state)`, `completeSkillsCommand(prefix)`. Subcommands: `list`, `pin`, `auto`, `defer`, `show`, `setting`. |
+| `command.ts` | `SkillsCommandState` (with `getSavedConfigView`, `getRunningConfig`, `updateConfig`), `handleSkillsCommand(args, ctx, state)`, `completeSkillsCommand(prefix)`. Subcommands: `list`, `pin`, `auto`, `defer`, `show`, `setting`, `reset`. `setting` accepts 0 args (TUI/RPC page or non-UI 14-line listing), 1 arg (legacy pin syntax or key query), 2+ args (`<key> <value...>`); `reset` targets only current visible skills. |
 
 `src/` has no subdirectories.
 
@@ -77,9 +80,12 @@ messages → return a `custom` message (or nothing). At request construction,
   delta recording and new pushes, and warn once per session to run `/skills`.
   `skills_search` is registered only when `enabled && newSkillDefaultPin !== null`
   and returns empty hits while passthrough; `enabled: false` keeps the tool
-  and `context_with_system` unregistered and makes commands report disabled.
-  Command writes update instance-level `effectivePolicy` and require
-  `/reload` to create a fresh active instance (`index.ts`, `catalog.ts`,
+  and `context_with_system` unregistered and makes `/skills` subcommands
+  report disabled, **except `/skills setting`**, which stays available so the
+  user can re-enable the extension. Command writes update instance-level
+  `effectivePolicy` on `newSkillDefaultPin` writes and require `/reload` to
+  create a fresh active instance; `index.updateConfig` is the single place
+  that calls `markIncompleteNotified()` (`index.ts`, `catalog.ts`,
   `command.ts`).
 - **Output channels**: command output and diagnostics go to `ctx.ui.notify`
   only when `ctx.hasUI`; otherwise they are written to stderr. Nothing is
@@ -93,9 +99,18 @@ messages → return a `custom` message (or nothing). At request construction,
   On failure the detached delta is merged back and the error is thrown;
   writes never take the lock after read. Pins have only the three valid
   values — no tombstones; invalid/missing pin entries are dropped on read.
-  `config.json` write-back preserves unknown fields, refuses corrupt or
-  foreign-versioned files, and never modifies the factory-time in-memory
-  config (`store.ts`, `lock.ts`, `atomic.ts`, `config.ts`).
+  `config.json` write-back (`writeConfigFields`) validates the key/value,
+  reads the latest disk state synchronously, re-plans the update against
+  `resolveConfig(latest)` (so `maxSearchResultsHardLimit` lowering clamps
+  `maxSearchResults`), preserves unknown fields and a missing `version`,
+  refuses corrupt or foreign-versioned files, and never modifies the
+  factory-time in-memory config. `readConfigFile` returns a discriminated
+  view (`ok`/`missing` with optional warnings; `error` without config and a
+  `repair` flag true only for JSON/object/version errors), so settings
+  fail-fast on corrupt config while permission/IO errors omit repair
+  guidance. Pending comparison uses the raw factory-time config
+  (`getRunningConfig`), not `effectivePolicy` (`store.ts`, `lock.ts`,
+  `atomic.ts`, `config.ts`, `settings-ui.ts`).
 - **Lock ownership**: the lock is published atomically from a same-directory
   temp file via `linkSync` and stores `pid:token`; liveness is checked with
   `process.kill(pid, 0)` (pid ≤ 0 is invalid); a dead owner's lock is removed
@@ -103,11 +118,14 @@ messages → return a `custom` message (or nothing). At request construction,
   are cleared only after a 1 s mtime grace with unchanged bytes; release
   checks the token; acquisition times out after 5 s (`lock.ts`).
 - **Fail-soft vs fail-loud**: corrupt/missing/foreign-versioned config and
-  store reads fall back to defaults or empty state. Persistence failures
-  propagate and commands report `The pin was not saved:` / `The setting was
-  not saved:`. Availability-update evaluation is wrapped in its own try/catch
-  and reports `warnOnceByKey("availability-update-failed", ...)` once per
-  session; `session_start` resets only that warning key.
+  store reads fall back to defaults or empty state; settings entrypoints
+  instead fail fast on `ConfigFileView` error (error + repair guidance for
+  JSON/object/version errors, error only for permission/IO errors) and only
+  enter the page for `ok`/`missing`. Persistence failures propagate and
+  commands report `The pin was not saved:` / `The setting was not saved:`.
+  Availability-update evaluation is wrapped in its own try/catch and reports
+  `warnOnceByKey("availability-update-failed", ...)` once per session;
+  `session_start` resets only that warning key.
 - **Usage counting**: only successful `tool_result` events (`isError !== true`)
   with `toolName === "read"` count a use; the path is resolved against
   `ctx.cwd` (`~`, leading `@`, Unicode spaces, relative) and canonicalized
@@ -182,18 +200,25 @@ messages → return a `custom` message (or nothing). At request construction,
   empty query restoring discovery order, renders at most 12 rows, and reopens
   with the same filter/query after actions. RPC uses `select`/`input` and
   maps skill labels by fixed array index. Setup cancel writes nothing; write
-  failures report `The setting was not saved:` / `The pin was not saved:`
-  (`guide.ts`, `skills-ui.ts`, `command.ts`).
+  failures report `The setting was not saved:` / `The pin was not saved:`.
+  `/skills setting` renders 14 flat `SettingsList` items with `enableSearch`,
+  pending notes only in descriptions (never in `currentValue`), and keeps
+  `items` references stable; `/skills reset` only writes current `visible`
+  skills, asks for pin plus confirmation when called without arguments in UI
+  mode, treats an explicit pin as confirmed, and shares `overflowWarning`
+  with the setup flow (`guide.ts`, `skills-ui.ts`, `settings-ui.ts`,
+  `command.ts`).
 
 ## Side Effects
 
 - **Filesystem**: reads `config.json` and `data.json` under
   `join(getAgentDir(), "pi-skills-defer")`; writes `data.json` atomically
-  under `${dataPath}.lock` and `config.json` atomically on
-  `newSkillDefaultPin` changes; reads each deferred skill's `SKILL.md` to
-  extract `triggers` / `aliases` when building the search index; reads model
-  assets from `modelDir` or the resolved `pi-skills-defer-model` package.
-  Nothing is written into the package directory.
+  under `${dataPath}.lock` and `config.json` atomically through
+  `writeConfigFields` on any `/skills setting` or setup write; reads each
+  deferred skill's `SKILL.md` to extract `triggers` / `aliases` when building
+  the search index; reads model assets from `modelDir` or the resolved
+  `pi-skills-defer-model` package. Nothing is written into the package
+  directory.
 - **Process state** (owned by `index.ts` closure): `store`, `storeLoaded`,
   `classification`, `skills`, `fingerprint`, `epochDirty`, `delta`,
   `flushQueue`, `searchIndex`, `warned`, `effectivePolicy`,

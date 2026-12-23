@@ -5,7 +5,15 @@ import { Type } from "typebox";
 import { applyCatalog } from "./apply.ts";
 import { type Classification, classify, isCatalogReady, skillSetFingerprint, toSkillInfos } from "./catalog.ts";
 import { completeSkillsCommand, handleSkillsCommand } from "./command.ts";
-import { DEFAULT_CONFIG, resolveConfig, writeNewSkillDefaultPin } from "./config.ts";
+import {
+	DEFAULT_CONFIG,
+	readConfigFile,
+	resolveConfig,
+	writeConfigFields,
+	type ConfigFileView,
+	type ConfigWriteResult,
+} from "./config.ts";
+import type { SettingKey } from "./config-schema.ts";
 import { planSetup } from "./guide.ts";
 import { buildTriggerCandidates, cleanAndSplitPrompt } from "./pipeline.ts";
 import { buildNotice, renderAvailabilityUpdate, resolveFileReadTool } from "./render.ts";
@@ -24,6 +32,8 @@ import {
 	upgradeAvailabilityMessages,
 } from "./update.ts";
 import { isPinValue, type Config, type PinValue, type SkillInfo, type StoreData } from "./types.ts";
+
+export type { ConfigWriteResult };
 
 const DATA_DIR_NAME = "pi-skills-defer";
 const SKILLS_COMMAND = "skills";
@@ -273,9 +283,28 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 		await setPins([{ name, pin }]);
 	}
 
-	async function setNewSkillDefaultPin(value: PinValue): Promise<void> {
-		writeNewSkillDefaultPin(configPath, value);
-		effectivePolicy = value;
+	function markIncompleteNotified(): void {
+		incompleteNotified = true;
+	}
+
+	function getSavedConfigView(): ConfigFileView {
+		return readConfigFile(configPath);
+	}
+
+	function getRunningConfig(): Config {
+		return config;
+	}
+
+	function updateConfig(
+		key: SettingKey,
+		value: Config[SettingKey],
+	): ConfigWriteResult {
+		const result = writeConfigFields(configPath, key, value);
+		if (key === "newSkillDefaultPin" && isPinValue(value)) {
+			effectivePolicy = value;
+			markIncompleteNotified();
+		}
+		return result;
 	}
 
 	/**
@@ -576,7 +605,7 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 
 	pi.registerCommand(SKILLS_COMMAND, {
 		description:
-			"Inspect the skill catalog, pin skills to default, auto, or deferred, and set the default pin for new skills",
+			"Inspect the skill catalog, pin or reset skills, and edit pi-skills-defer settings.",
 		getArgumentCompletions: (prefix) => completeSkillsCommand(prefix),
 		handler: async (args, ctx) => {
 			// `ctx.getSystemPromptOptions()` reports pi's base options, which
@@ -593,17 +622,17 @@ export default function piSkillsDefer(pi: ExtensionAPI) {
 				visible,
 				getStore: () => store,
 				getConfig: () => effectiveConfig(),
+				getSavedConfigView,
+				getRunningConfig,
 				enabled: config.enabled,
 				isPassthrough: () => sessionPassthrough,
 				isReady: () => isCatalogReady(effectiveConfig(), visible, store),
 				getClassification: () => classificationFor(allSkills),
 				getRows: () => getRows(allSkills),
 				setPins,
-				setNewSkillDefaultPin,
+				updateConfig,
 				latchPassthrough,
-				markIncompleteNotified: () => {
-					incompleteNotified = true;
-				},
+				markIncompleteNotified,
 			});
 		},
 	});

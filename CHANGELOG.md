@@ -1,5 +1,37 @@
 # Changelog
 
+## [Unreleased]
+
+- Turned `/skills setting` into a full settings interface covering all 14
+  settable `config.json` fields. TUI uses `pi-tui`'s `SettingsList` with
+  search, value cycling, inline input submenus and pending-reload notes; RPC
+  uses a `select`/`input` loop with validated input, empty-string cancel and
+  a two-step `modelDir` flow; non-UI modes print all values or read/write a
+  single field on stderr. Invalid values are rejected with their allowed range
+  instead of being silently normalized, writes re-plan against the latest
+  `config.json` on disk (including clamping `maxSearchResults` when the hard
+  limit drops), preserve unknown keys, and refuse to overwrite corrupt or
+  foreign-versioned files. Corrupt config fails fast when opening settings
+  instead of showing defaults.
+- `/skills setting` remains available while `enabled: false` so the extension
+  can be re-enabled; other `/skills` subcommands, including the new `reset`,
+  still return the disabled warning.
+- Added `/skills reset [auto|default|deferred]` to reset the pins of all
+  currently visible skills in one batch. It preserves historical pins outside
+  the visible set and all usage data, asks for a pin and Yes/No confirmation
+  when called interactively without an argument, accepts an explicit pin as
+  confirmation, and reuses the setup overflow warning when default pins
+  exhaust `defaultSkillCount`.
+- Hardened the clean-container behavior harness for offline runs: the image
+  pins Bun 1.4.5 with build-time version and missing-package resolution
+  checks, the `pi` wrapper and container Bun invocations use `--no-install`,
+  and `NODE_PATH` points at globally installed packages so semantic
+  evaluation scripts resolve offline. Isolated the setting CLI scenario's
+  semantic preload (`semanticEnabled: false`) while keeping the
+  invalid-`modelDir` warning covered by its dedicated scenario; the clean
+  container suite passes 46/46 scenarios plus 3/3 strict probes with
+  `report.json` `ok: true`.
+
 ## [0.1.0-alpha] - 2026-12-20
 
 Initial alpha release.
@@ -30,7 +62,7 @@ Initial alpha release.
   full slots before semantic candidates, and at most one semantic candidate can
   fill a remaining slot.
 - Added the `pi-skills-defer-model` companion package, installed by default as
-  an exact-pinned `0.1.0` optional dependency, carrying the MIT-licensed
+  an exact-pinned `0.1.0-alpha` optional dependency, carrying the MIT-licensed
   `minishlab/blink-multilingual-64M-int8` model as a quantized int8 table plus
   a compact WordPiece vocabulary. The model loads in the background on
   `session_start`, validates manifest schema, file sizes and SHA-256 hashes
