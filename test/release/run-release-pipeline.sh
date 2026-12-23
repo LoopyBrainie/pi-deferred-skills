@@ -87,7 +87,7 @@ if [ "$AUDIT_ONLY" -eq 0 ] && [ "$SKIP_SEMANTIC" -eq 0 ]; then
     -e REPORT_PATH=/artifacts/semantic-eval.json \
     -v "$ARTIFACTS_DIR:/artifacts:Z" \
     "$IMAGE" \
-    bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
+    bun --no-install /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
 fi
 
 if [ "$AUDIT_ONLY" -eq 0 ]; then
@@ -99,7 +99,7 @@ if [ "$AUDIT_ONLY" -eq 0 ]; then
     -e EVAL_SKILLS_DIR=/root/.agents/skills \
     -v "$ARTIFACTS_DIR:/artifacts:Z" \
     "$IMAGE" \
-    bun /opt/pi-skills-defer/test/release/run-ab-experiment.mjs
+    bun --no-install /opt/pi-skills-defer/test/release/run-ab-experiment.mjs
 fi
 
 echo "=== [4/4] Post-processing intervention audit (audit-intervention.mjs) ==="
@@ -112,7 +112,7 @@ podman run --rm \
   -e AUDIT_OUT_DIR=/artifacts/release-audit \
   -v "$ARTIFACTS_DIR:/artifacts:Z" \
   "$IMAGE" \
-  bun /opt/pi-skills-defer/test/release/audit-intervention.mjs
+  bun --no-install /opt/pi-skills-defer/test/release/audit-intervention.mjs
 
 echo ""
 echo "Release audit artifacts:"

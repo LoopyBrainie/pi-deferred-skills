@@ -1603,8 +1603,18 @@ await scenario("command: RPC setting writes config and keeps the instance in pas
 	}
 });
 
+// This scenario covers the CLI setting-form contract. Disable semantic
+// preloading for this scenario only so writing an invalid modelDir does not
+// trigger a session_start warning on the next CLI invocation; the warning
+// contract is covered by "availability: invalid modelDir warns once and
+// lexical still pushes". Never mutate the shared SEPARATE_CONFIG (see the
+// scenarios that rely on its default semanticEnabled: true).
 await scenario("command: setting CLI forms validate, write and keep stdout clean", async () => {
-	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, semanticEnabled: false },
+		data: preseedStore(),
+	});
 
 	const countRun = await runPi({
 		label: "setting-count",

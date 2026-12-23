@@ -22,6 +22,15 @@
   when called interactively without an argument, accepts an explicit pin as
   confirmation, and reuses the setup overflow warning when default pins
   exhaust `defaultSkillCount`.
+- Hardened the clean-container behavior harness for offline runs: the image
+  pins Bun 1.4.5 with build-time version and missing-package resolution
+  checks, the `pi` wrapper and container Bun invocations use `--no-install`,
+  and `NODE_PATH` points at globally installed packages so semantic
+  evaluation scripts resolve offline. Isolated the setting CLI scenario's
+  semantic preload (`semanticEnabled: false`) while keeping the
+  invalid-`modelDir` warning covered by its dedicated scenario; the clean
+  container suite passes 46/46 scenarios plus 3/3 strict probes with
+  `report.json` `ok: true`.
 
 ## [0.1.0-alpha] - 2026-12-20
 

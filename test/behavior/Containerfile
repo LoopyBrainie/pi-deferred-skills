@@ -1,6 +1,14 @@
-FROM oven/bun:1
+FROM oven/bun:1.4.5
 
+# Pin the runtime behavioral assumptions: --no-install semantics and build-time
+# package resolution checks below are verified against this exact version.
+RUN test "$(bun --version)" = "1.4.5"
+
+# Container scripts run from /opt/pi-skills-defer without a local node_modules;
+# resolve globally installed pi packages through NODE_PATH while --no-install
+# keeps module resolution offline.
 ENV HOME=/root \
+    NODE_PATH=/root/.bun/install/global/node_modules \
     PI_OFFLINE=1 \
     PI_SKIP_VERSION_CHECK=1
 
@@ -14,11 +22,12 @@ RUN apt-get update \
 
 # pi's published bin has a `#!/usr/bin/env node` shebang, but oven/bun has no
 # node. Bun runs the CLI bundle directly, so replace the generated symlink with
-# a small wrapper that invokes the same bundle through bun.
+# a small wrapper that invokes the same bundle through bun. --no-install keeps
+# module resolution offline; missing optional packages fail fast like Node.
 RUN bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0 \
  && PI_CLI="$(readlink -f /usr/local/bin/pi)" \
  && rm /usr/local/bin/pi \
- && printf '#!/bin/sh\nexec /usr/local/bin/bun "%s" "$@"\n' "$PI_CLI" > /usr/local/bin/pi \
+ && printf '#!/bin/sh\nexec /usr/local/bin/bun --no-install "%s" "$@"\n' "$PI_CLI" > /usr/local/bin/pi \
  && chmod +x /usr/local/bin/pi \
  && pi --version
 
@@ -27,7 +36,7 @@ RUN bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0 \
 # talks to Hugging Face.
 COPY model-package/scripts/prepare-assets.mjs /tmp/prepare-assets.mjs
 COPY model-package/manifest.json /tmp/model-manifest.json
-RUN bun /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model \
+RUN bun --no-install /tmp/prepare-assets.mjs --manifest /tmp/model-manifest.json --assets-only --out /opt/pi-skills-defer-model \
  && rm -f /tmp/prepare-assets.mjs /tmp/model-manifest.json
 
 WORKDIR /opt/pi-skills-defer
@@ -38,12 +47,16 @@ COPY test/behavior ./test/behavior
 COPY test/release ./test/release
 COPY test/fixtures/trigger-eval.json ./test/fixtures/trigger-eval.json
 
+# Guard against Bun auto-install regressions: the optional model package is
+# intentionally absent from the image, so --no-install must fail fast here.
+RUN ! bun --no-install -e 'require.resolve("pi-skills-defer-model/manifest.json")'
+
 # Configure the package in the image's default agent directory as well, so a
 # bare `podman run -it <image> pi` has the extension enabled, and wire up the
 # OpenRouter Responses provider used for manual tests (key comes from env).
 RUN mkdir -p /root/.pi/agent \
  && pi --agent-dir /root/.pi/agent install /opt/pi-skills-defer \
  && test -f /root/.pi/agent/settings.json \
- && bun -e 'const fs = require("node:fs"); const dir = "/root/.pi/agent"; fs.writeFileSync(dir + "/models.json", JSON.stringify({ providers: { "openrouter-free": { name: "OpenRouter Free (Responses)", baseUrl: "https://openrouter.ai/api/v1", api: "openai-responses", apiKey: "$OPENROUTER_API_KEY", compat: { promptCacheKeyMode: "disabled" }, models: [{ id: "openrouter/free", name: "openrouter/free", reasoning: false, input: ["text", "image"], contextWindow: 200000, maxTokens: 16384 }] } } }, null, 2) + "\n"); const settingsPath = dir + "/settings.json"; const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); settings.defaultProvider = "openrouter-free"; settings.defaultModel = "openrouter/free"; settings.defaultThinkingLevel = "off"; fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");'
+ && bun --no-install -e 'const fs = require("node:fs"); const dir = "/root/.pi/agent"; fs.writeFileSync(dir + "/models.json", JSON.stringify({ providers: { "openrouter-free": { name: "OpenRouter Free (Responses)", baseUrl: "https://openrouter.ai/api/v1", api: "openai-responses", apiKey: "$OPENROUTER_API_KEY", compat: { promptCacheKeyMode: "disabled" }, models: [{ id: "openrouter/free", name: "openrouter/free", reasoning: false, input: ["text", "image"], contextWindow: 200000, maxTokens: 16384 }] } } }, null, 2) + "\n"); const settingsPath = dir + "/settings.json"; const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); settings.defaultProvider = "openrouter-free"; settings.defaultModel = "openrouter/free"; settings.defaultThinkingLevel = "off"; fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");'
 
-CMD ["bun", "/opt/pi-skills-defer/test/behavior/run-behavior.mjs"]
+CMD ["bun", "--no-install", "/opt/pi-skills-defer/test/behavior/run-behavior.mjs"]

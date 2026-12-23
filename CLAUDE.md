@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `pi-skills-defer` 是 pi（`@earendil-works/pi-coding-agent`）的扩展包：把技能目录切成两档——**default** 保留完整描述、由 pi 原生渲染（字节与 pi 单独渲染同一子集完全一致）；**deferred** 只列 name + location。每次 user 消息会在 `before_agent_start` 触发一次 `<system-availability-update>` 自动推送（最多 `updateFullSkillCount` 条完整描述，其余命中的 name-only；完整描述与 name-only 均去重），同时模型仍可用 `skills_search` 工具按需查描述，再用普通 `read` 工具加载。另提供 `/skills` 命令（无参数为交互管理器或未就绪引导，子命令 `list` / `pin` / `auto` / `defer` / `show` / `setting` / `reset`；`setting` 暴露全部 14 个可设置配置字段，`reset` 批量重置当前可见技能的 pin）。用户视角的 pin 有三类：`default` / `auto` / `deferred`；`newSkillDefaultPin` 配置新技能默认策略，缺策略或存在未 pin 可见技能时插件完全 passthrough，直到通过 `/skills` 完成设置并 `/reload`。宿主提供的 pi 相关包与 `typebox` 均在 `peerDependencies` 声明为 `"*"`（dev 固定 1.9.1）。全部宿主行为结论对照 pi 1.9.0 / 1.9.1 / 1.10.0 源码核验。
 
-**权威设计文档：`pi-skills-defer-设计.md`**。§1 是已核验的 pi 宿主行为事实，§5 事件接线表，§8 契约测试清单，§8.1 行为测试要求（已实现），§9 实现状态与待办，§10 评审修正记录（第一至第十三轮）。实现或测试变更须同步该文档；涉及 pi 行为的断言以 §1 的源码核验为准，不凭记忆。
+**权威设计文档：`pi-skills-defer-设计.md`**。§1 是已核验的 pi 宿主行为事实，§5 事件接线表，§8 契约测试清单，§8.1 行为测试要求（已实现），§9 实现状态与待办，§10 评审修正记录（第一至第十四轮）。实现或测试变更须同步该文档；涉及 pi 行为的断言以 §1 的源码核验为准，不凭记忆。
 
 ## 常用命令
 
@@ -64,6 +64,7 @@ bun pm pack                               # 发布 tarball（packaging 测试也
 - `concurrency.test.ts` spawn 真实 bun 子进程 + 屏障 fixture（`test/fixtures/`）；`lock.test.ts` 确定性覆盖锁的归属安全（活持有者不被接管、释放不删他人锁等）。
 - 测试临时目录用 `mkdtempSync`（系统 tmpdir）。集中式 afterAll 清理曾引入又被 revert（56e731a → 398aa39），不要盲目重新引入。
 - **行为测试红线（设计文档 §8.1，来自已撤回的真实 provider 套件）**：默认不得依赖真实凭据与外网——用本地 HTTP stub provider，真实 provider 只作显式 opt-in 冒烟；隔离必须重定向 `HOME` 与 `XDG_*` 且不继承父进程 `PI_*` 变量（只设 `PI_CODING_AGENT_DIR` 不够，pi 还会发现 `~/.agents/skills`）；每次 CLI 调用用独立捕获文件（跨调用追加会让"字节稳定"断言退化成自比）；断言以捕获的原始请求体为真值——字节稳定场景直接比较原始请求体字节，其余场景从原始请求体解析 `system` / `tools` / 消息内容后与未修改 pi 逐内容对照，不能拿插件 helper 自比。
+- **容器离线约束**：`test/behavior/Containerfile` 固定 Bun 1.4.5，pi wrapper 与容器内其他 `bun` 调用必须带 `--no-install`，并设置 `NODE_PATH=/root/.bun/install/global/node_modules` 解析全局依赖；默认行为测试命令使用 `--network=none`。`test/behavior/run-behavior.mjs` 的共享 `SEPARATE_CONFIG` 不得原地修改；手工 TUI / `run-real.mjs` 如需测语义模型，须显式配置 `modelDir`（容器内为 `/opt/pi-skills-defer-model`）。
 - **宿主行为假设必须真实 CLI 验证**：凡结论依赖 pi 具体运行模式（print / JSON / TUI），单测 mock 会把错误假设一起固化（§10 第五轮教训：非交互模式下 `ctx.ui.notify` 落空）。
 - 行为测试 stub 同时支持 `/v1/chat/completions` 与 `/v1/responses`；请求解析 helper 对双协议归一化，覆盖 compat 模型角色（completions/responses system、responses reasoning developer、无 compat user）、多轮角色/字节稳定、工具循环与 `requestBytes`。Anthropic 白名单实验是独立脚本 `test/behavior/run-anthropic-payload.mjs`（本地 stub 不依赖凭据/外网，live 仅 `ANTHROPIC_SECRET_PATH` opt-in，通过 `real-proxy.mjs` 的 `authMode: "x-api-key"` 注入凭据）；当前生产白名单不包含 `anthropic-messages`。
 
