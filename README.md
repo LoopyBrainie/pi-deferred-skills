@@ -87,7 +87,8 @@ the default policy and, when needed, applies a pin to the existing skills. The
 settings are saved to disk; run `/reload` to activate a fresh extension
 instance. Non-interactive modes print guidance instead of opening dialogs and
 accept `/skills setting <auto|default|deferred>` plus `/skills pin|auto|defer
-<name>` for explicit edits.
+<name>` for explicit edits. `/skills setting` with no arguments opens the full
+settings page for all 14 config fields (TUI/RPC) or lists them (non-UI).
 
 ## How it works
 
@@ -262,14 +263,61 @@ stable.
 ## Commands
 
 ```
-/skills                     interactive manager (or guided setup when not ready)
-/skills list                print the catalog with tiers, scores and pins
-/skills pin <name>          pin this skill to default
-/skills auto <name>         let this skill compete for automatic default slots
-/skills defer <name>        pin this skill to deferred
-/skills show <name>         print a skill's description and path
-/skills setting [value]     show or set the default pin for new skills
+/skills                                  interactive manager (or guided setup when not ready)
+/skills list                             print the catalog with tiers, scores and pins
+/skills pin <name>                       pin this skill to default
+/skills auto <name>                      let this skill compete for automatic default slots
+/skills defer <name>                     pin this skill to deferred
+/skills show <name>                      print a skill's description and path
+/skills setting                          open the settings page (TUI/RPC) or list all values (non-UI)
+/skills setting <key>                    print one config field's saved and active value, range and default
+/skills setting <key> <value...>         set any of the 14 config fields
+/skills setting <auto|default|deferred>  legacy shortcut for setting newSkillDefaultPin
+/skills reset [auto|default|deferred]    reset pins for all currently visible skills
 ```
+
+`/skills setting` reads and writes the same `config.json` as manual edits and
+covers all 14 settable fields (`enabled`, `renderMode`, `defaultSkillCount`,
+`protectionDays`, `halfLifeDays`, `newSkillDefaultPin`, `updateFullSkillCount`,
+`triggerThreshold`, `maxSearchResults`, `maxSearchResultsHardLimit`,
+`queryMaxChars`, `semanticEnabled`, `semanticThreshold`, `modelDir`). Values
+are validated before writing: invalid input is rejected with the allowed
+range instead of being silently normalized. If `maxSearchResultsHardLimit` is
+lowered below `maxSearchResults`, both are written together with the clamped
+value. `newSkillDefaultPin` accepts only `auto`, `default`, or `deferred`
+(`null` is the pre-setup sentinel). Writes never overwrite a corrupt or
+foreign-versioned `config.json`, and they keep unknown keys. `enabled: false`
+blocks other `/skills` subcommands, but `/skills setting` remains available so
+you can turn the extension back on.
+
+Interaction differs by mode:
+
+- **TUI** — `/skills setting` opens a `SettingsList` with search over config
+  key names. Booleans and enums cycle with Enter; numeric and `modelDir` items
+  open an inline input submenu prefilled with the saved value. If the saved
+  value differs from the value the running instance loaded, the description
+  shows `Saved <saved>, active <active>, reload pending.` After every write
+  the list refreshes and the command reminds you to run `/reload`.
+- **RPC** — `/skills setting` uses a `select`/`input` loop over the 14 fields.
+  Numeric input titles show the current value, range and default, and the
+  input placeholder carries the current saved value; submitting an empty
+  string or cancelling keeps the field unchanged. `modelDir` first asks
+  `Set path...` or `Use default (null)`, then requests a path only when needed.
+  Cancelling an inner dialog returns to the field list; cancelling the outer
+  list exits.
+- **Non-UI (print/JSON)** — `/skills setting` prints all 14 saved values (with
+  active/pending annotations where they differ) to stderr; `setting <key>`
+  prints that field's saved/active value, range and default;
+  `setting <key> <value...>` writes the field. stdout stays clean (empty in
+  print mode, valid JSONL in JSON mode).
+
+`/skills reset` rewrites pins only for the skills visible in the current
+project and global directories. Without arguments in TUI/RPC it asks for a pin
+and a Yes/No confirmation; an explicit `<pin>` is treated as confirmation.
+Non-UI mode requires the explicit pin. It never deletes historical pins for
+skills outside the current visible set and never touches usage data. If the
+reset pins more default skills than `defaultSkillCount`, the same overflow
+warning as setup is shown.
 
 In TUI mode the interactive manager opens a custom list with filter shortcuts
 (reusing the `/tree` filter keybindings) and fuzzy search over skill names and
@@ -305,7 +353,7 @@ below are the defaults.
 
 | Field | Meaning |
 |---|---|
-| `enabled` | Master switch. When false the extension is completely silent. |
+| `enabled` | Master switch. When false the extension is silent in event paths and `/skills` subcommands return the disabled warning, except `/skills setting` which stays available. |
 | `renderMode` | `separate` (default) or `takeover`. See below. |
 | `defaultSkillCount` | How many skills keep their description. Explicit default pins always stay and occupy slots; `0` defers every `auto` skill. Finite negative values are clamped to `0`; fractional values are truncated; non-numeric or non-finite values fall back to `8`. |
 | `protectionDays` | How long a never-used skill is protected. |
@@ -324,10 +372,16 @@ Parsing, clamping, and fallback rules for these fields follow the contract in
 [`pi-skills-defer-设计.md`](https://github.com/LoopyBrainie/pi-deferred-skills/blob/main/pi-skills-defer-设计.md) §4.7; the `skills_search`
 `limit` bounds belong to the tool contract in §4.3.
 
-Writing `newSkillDefaultPin` preserves other fields and unknown keys in
-`config.json`; a corrupt or foreign-versioned file is never overwritten. The
-extension instance reads the config once at startup, so changes take effect on
-`/reload`.
+Writes from `/skills setting` and the setup flow validate the key and value,
+re-plan against the latest `config.json` on disk, preserve other fields and
+unknown keys, keep a missing `version`, and never overwrite a corrupt or
+foreign-versioned file. The settings page shows the effective parsed values;
+unknown keys are kept on write and invalid hand-edited values still fall back
+through the normal parser, with a non-blocking warning when the settings page
+is opened. The extension instance reads the config once at startup, so changes
+take effect on `/reload` (the one exception is that `newSkillDefaultPin`
+updates the current instance's readiness decision immediately; other effects
+still wait for `/reload`).
 
 Usage data and pins live in `~/.pi/agent/pi-skills-defer/data.json`. The plugin
 reads `config.json` from that directory and writes `data.json` atomically.
@@ -408,12 +462,15 @@ itself ignores them.
   open to `separate` with a one-time warning.
 - One extension instance is either ready or permanently in passthrough until
   `/reload` creates a fresh instance; writes from `/skills` update the
-  instance-level `effectivePolicy` but do not activate it in place.
+  instance-level `effectivePolicy` for `newSkillDefaultPin` but do not activate
+  the rest of the config in place.
 - Persistence is additive across concurrent sessions under an exclusive
   `pid:token` lock (published by `linkSync`, ownership checked on cleanup,
   5 s timeout); usage counts add, timestamps merge monotonically, pins are
-  last-writer-wins by `updatedAtMs`, and config write-back preserves unknown
-  fields while refusing corrupt or foreign-versioned files.
+  last-writer-wins by `updatedAtMs`, and config write-back validates the
+  field, re-plans against the latest disk state, preserves unknown fields and
+  refuses corrupt or foreign-versioned files. Settings entrypoints fail fast on
+  corrupt config instead of showing defaults.
 - Automatic `<system-availability-update>` pushes run only for user messages,
   rebuild both full and name-only dedupe sets from
   `buildSessionProjection()` each turn, cap full slots with

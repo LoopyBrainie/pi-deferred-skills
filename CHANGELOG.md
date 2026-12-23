@@ -1,5 +1,28 @@
 # Changelog
 
+## [Unreleased]
+
+- Turned `/skills setting` into a full settings interface covering all 14
+  settable `config.json` fields. TUI uses `pi-tui`'s `SettingsList` with
+  search, value cycling, inline input submenus and pending-reload notes; RPC
+  uses a `select`/`input` loop with validated input, empty-string cancel and
+  a two-step `modelDir` flow; non-UI modes print all values or read/write a
+  single field on stderr. Invalid values are rejected with their allowed range
+  instead of being silently normalized, writes re-plan against the latest
+  `config.json` on disk (including clamping `maxSearchResults` when the hard
+  limit drops), preserve unknown keys, and refuse to overwrite corrupt or
+  foreign-versioned files. Corrupt config fails fast when opening settings
+  instead of showing defaults.
+- `/skills setting` remains available while `enabled: false` so the extension
+  can be re-enabled; other `/skills` subcommands, including the new `reset`,
+  still return the disabled warning.
+- Added `/skills reset [auto|default|deferred]` to reset the pins of all
+  currently visible skills in one batch. It preserves historical pins outside
+  the visible set and all usage data, asks for a pin and Yes/No confirmation
+  when called interactively without an argument, accepts an explicit pin as
+  confirmation, and reuses the setup overflow warning when default pins
+  exhaust `defaultSkillCount`.
+
 ## [0.1.0-alpha] - 2026-12-20
 
 Initial alpha release.

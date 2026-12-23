@@ -93,10 +93,16 @@ podman secret rm pi-openrouter-manual
 
 The core scenarios cover separate and takeover rendering, no-defer, reader
 modes, foreign-extension conflicts, search hits/triggers/misses, usage
-tracking, command output in print/JSON/RPC modes (`/skills setting`,
-`pin/auto/defer`, `show`, ready counts, disabled notice, not-ready guidance
-and the per-session `[pi-skills-defer]` warning), RPC `setting` passthrough,
-the RPC skills menu (filter/search/clear/pin/write failure), compaction,
+tracking, command output in print/JSON/RPC modes (all four `/skills setting`
+forms, validation errors, `enabled:false` setting escape, corrupt-config
+fail-fast, `pin/auto/defer`, `show`, ready counts, disabled notice, not-ready
+guidance and the per-session `[pi-skills-defer]` warning), RPC `setting`
+passthrough, the RPC settings menu (field list with pending annotations,
+boolean/number inputs with empty-string cancel, two-step `modelDir`, outer and
+inner cancels), `/skills reset` (print and RPC select/confirm Yes/No/Cancel,
+visible-only writes with historical pins preserved, empty-visible notice),
+host export compatibility for `SettingsList`/`Input`, the RPC skills menu
+(filter/search/clear/pin/write failure), compaction,
 pin/auto and session-switch epochs, model switching, structural skill changes
 (including a newly discovered skill without a pin entering passthrough), and
 cross-run byte stability. They also cover the automatic
@@ -113,7 +119,11 @@ covered by `test/e2e.test.ts` and are intentionally absent here.
 
 Recorded clean-container result (2026-12-20, pi 1.10.0): 40/40 core scenarios
 and 3/3 strict probes passed, `report.json` `ok: true`, exit code 0;
-`requestBytes` lists every captured request's raw byte size.
+`requestBytes` lists every captured request's raw byte size. The script now
+also contains the setting/reset/disabled/fail-fast/RPC-menu/host-export
+scenarios added for the `/skills setting` + `/skills reset` work (46 core
+scenarios in total); rebuild the image and re-run to record the new pass
+count.
 
 For non-interactive commands, print mode keeps stdout empty and JSON mode keeps
 stdout as parseable JSONL with no plugin text; command output and the per-session

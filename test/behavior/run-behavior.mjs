@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { startStubServer } from "./stub-provider.mjs";
 
 const ROOT = "/tmp/pi-skills-defer-behavior";
@@ -1378,7 +1378,7 @@ await scenario("command: setting, pin/auto/defer and show work in print and JSON
 	assert.equal(settingRun.stdout.trim(), "");
 	assert.equal(
 		settingRun.stderr.trim(),
-		"Default pin for new skills set to deferred. Run /reload to apply the setting.",
+		"newSkillDefaultPin set to deferred. Run /reload to apply the changes.",
 	);
 	const config = readConfig();
 	assert.equal(config.version, 1);
@@ -1388,7 +1388,11 @@ await scenario("command: setting, pin/auto/defer and show work in print and JSON
 	const currentRun = await runPi({ label: "setting-current", prompt: "/skills setting" });
 	assertSucceeded(currentRun);
 	assert.equal(currentRun.stdout.trim(), "");
-	assert.equal(currentRun.stderr.trim(), "Current default pin for new skills: deferred.");
+	const currentLines = currentRun.stderr.trim().split("\n");
+	assert.equal(currentLines.length, 14);
+	assert.equal(currentLines[0], "enabled = true");
+	assert.equal(currentLines[5], "newSkillDefaultPin = deferred");
+	assert.equal(currentLines[13], "modelDir = (default)");
 
 	const showRun = await runPi({ label: "show-skill", prompt: "/skills show alpha" });
 	assertSucceeded(showRun);
@@ -1415,7 +1419,7 @@ await scenario("command: setting, pin/auto/defer and show work in print and JSON
 	assertSucceeded(invalidRun);
 	assert.equal(
 		invalidRun.stderr.trim(),
-		'Invalid default pin "nope". Use auto, default, or deferred.',
+		'Invalid setting "nope". Valid settings: enabled, renderMode, defaultSkillCount, protectionDays, halfLifeDays, newSkillDefaultPin, updateFullSkillCount, triggerThreshold, maxSearchResults, maxSearchResultsHardLimit, queryMaxChars, semanticEnabled, semanticThreshold, modelDir.',
 	);
 
 	const unknownRun = await runPi({ label: "unknown-subcommand", prompt: "/skills bogus" });
@@ -1432,10 +1436,10 @@ await scenario("command: setting, pin/auto/defer and show work in print and JSON
 	for (const line of jsonSetting.stdout.split("\n").filter(Boolean)) {
 		assert.doesNotThrow(() => JSON.parse(line), `stdout must remain JSONL: ${line}`);
 	}
-	assert.equal(jsonSetting.stdout.includes("Default pin for new skills"), false);
+	assert.equal(jsonSetting.stdout.includes("newSkillDefaultPin"), false);
 	assert.match(
 		jsonSetting.stderr,
-		/Default pin for new skills set to auto\. Run \/reload to apply the setting\./,
+		/newSkillDefaultPin set to auto\. Run \/reload to apply the changes\./,
 	);
 
 	const jsonShow = await runPi({
@@ -1571,13 +1575,13 @@ await scenario("command: RPC setting writes config and keeps the instance in pas
 			(record) =>
 				record.type === "extension_ui_request" &&
 				record.method === "notify" &&
-				String(record.message).includes("Default pin for new skills"),
+				String(record.message).includes("newSkillDefaultPin set to auto"),
 			from,
 			"setting notify",
 		);
 		assert.equal(
 			notify.message,
-			"Default pin for new skills set to auto. Run /reload to apply the setting.",
+			"newSkillDefaultPin set to auto. Run /reload to apply the changes.",
 		);
 		assert.equal(notify.notifyType, "info");
 		assert.equal(readConfig().newSkillDefaultPin, "auto");
@@ -1597,6 +1601,411 @@ await scenario("command: RPC setting writes config and keeps the instance in pas
 	} finally {
 		await session.close();
 	}
+});
+
+await scenario("command: setting CLI forms validate, write and keep stdout clean", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+
+	const countRun = await runPi({
+		label: "setting-count",
+		prompt: "/skills setting defaultSkillCount 5",
+	});
+	assertSucceeded(countRun);
+	assert.equal(countRun.stdout.trim(), "");
+	assert.equal(
+		countRun.stderr.trim(),
+		"defaultSkillCount set to 5. Run /reload to apply the changes.",
+	);
+	assert.equal(readConfig().defaultSkillCount, 5);
+
+	const invalidValue = await runPi({
+		label: "setting-threshold-invalid",
+		prompt: "/skills setting triggerThreshold 1.5",
+	});
+	assertSucceeded(invalidValue);
+	assert.equal(
+		invalidValue.stderr.trim(),
+		'The setting was not saved: Invalid value "1.5" for triggerThreshold. Expected a number in [0, 1].',
+	);
+	assert.equal(readConfig().triggerThreshold, undefined);
+
+	const nullPin = await runPi({
+		label: "setting-null-pin",
+		prompt: "/skills setting newSkillDefaultPin null",
+	});
+	assertSucceeded(nullPin);
+	assert.equal(
+		nullPin.stderr.trim(),
+		'The setting was not saved: Invalid value "null" for newSkillDefaultPin. Expected one of: auto, default, deferred.',
+	);
+	assert.equal(readConfig().newSkillDefaultPin, "auto");
+
+	const legacy = await runPi({ label: "setting-legacy-auto", prompt: "/skills setting auto" });
+	assertSucceeded(legacy);
+	assert.equal(
+		legacy.stderr.trim(),
+		"newSkillDefaultPin set to auto. Run /reload to apply the changes.",
+	);
+
+	const spaced = await runPi({
+		label: "setting-model-dir-spaces",
+		prompt: "/skills setting modelDir /models/my model dir",
+	});
+	assertSucceeded(spaced);
+	assert.equal(
+		spaced.stderr.trim(),
+		"modelDir set to /models/my model dir. Run /reload to apply the changes.",
+	);
+	assert.equal(readConfig().modelDir, "/models/my model dir");
+
+	const cleared = await runPi({
+		label: "setting-model-dir-null",
+		prompt: "/skills setting modelDir null",
+	});
+	assertSucceeded(cleared);
+	assert.equal(
+		cleared.stderr.trim(),
+		"modelDir set to (default). Run /reload to apply the changes.",
+	);
+	assert.equal(readConfig().modelDir, null);
+
+	const jsonRun = await runPi({
+		label: "json-setting-field",
+		prompt: "/skills setting defaultSkillCount 4",
+		mode: "json",
+	});
+	assertSucceeded(jsonRun);
+	assertJsonStream(jsonRun.stdout);
+	assert.equal(jsonRun.stdout.includes("defaultSkillCount set to"), false);
+	assert.match(
+		jsonRun.stderr,
+		/defaultSkillCount set to 4\. Run \/reload to apply the changes\./,
+	);
+	assert.equal(readConfig().defaultSkillCount, 4);
+});
+
+await scenario("command: disabled state blocks list/reset but allows setting", async () => {
+	prepareCase({
+		plugin: true,
+		config: { ...SEPARATE_CONFIG, enabled: false },
+		data: preseedStore(),
+	});
+	const listRun = await runPi({ label: "disabled-list", prompt: "/skills list" });
+	assertSucceeded(listRun);
+	assert.equal(listRun.stderr.trim(), "pi-skills-defer is disabled in its configuration.");
+
+	const resetRun = await runPi({ label: "disabled-reset", prompt: "/skills reset auto" });
+	assertSucceeded(resetRun);
+	assert.equal(resetRun.stderr.trim(), "pi-skills-defer is disabled in its configuration.");
+	assert.equal(readData().pins.alpha.tier, "auto");
+
+	const settingRun = await runPi({
+		label: "disabled-setting",
+		prompt: "/skills setting defaultSkillCount 3",
+	});
+	assertSucceeded(settingRun);
+	assert.equal(
+		settingRun.stderr.trim(),
+		"defaultSkillCount set to 3. Run /reload to apply the changes.",
+	);
+	assert.equal(readConfig().defaultSkillCount, 3);
+	assert.equal(readConfig().enabled, false);
+});
+
+await scenario("command: setting fail-fast on corrupt config", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	writeFileSync(join(AGENT, "pi-skills-defer", "config.json"), "{ not json", "utf8");
+
+	const printRun = await runPi({ label: "corrupt-setting", prompt: "/skills setting" });
+	assertSucceeded(printRun);
+	assert.equal(printRun.stdout.trim(), "");
+	assert.match(printRun.stderr, /config\.json is not valid JSON:/);
+	assert.ok(
+		printRun.stderr.includes("Fix or remove config.json, run /reload, and retry /skills."),
+	);
+	assert.equal(printRun.stderr.includes("enabled ="), false);
+
+	const session = createRpcSession({ label: "corrupt-setting-rpc" });
+	try {
+		const from = session.records.length;
+		await session.send({ id: "corrupt-setting", type: "prompt", message: "/skills setting" });
+		const response = await session.waitFor(
+			(record) => record.type === "response" && record.id === "corrupt-setting",
+			from,
+			"corrupt setting response",
+		);
+		assert.equal(response.success, true, JSON.stringify(response));
+		const errorNotify = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				record.notifyType === "error",
+			from,
+			"corrupt setting error",
+		);
+		assert.match(errorNotify.message, /config\.json is not valid JSON:/);
+		const warningNotify = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				record.notifyType === "warning",
+			from,
+			"corrupt setting warning",
+		);
+		assert.equal(
+			warningNotify.message,
+			"Fix or remove config.json, run /reload, and retry /skills.",
+		);
+		assert.equal(
+			session.records
+				.slice(from)
+				.some(
+					(record) =>
+						record.type === "extension_ui_request" && record.method === "select",
+				),
+			false,
+		);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("command: setting RPC menu covers fields, cancels and two-step modelDir", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const session = createRpcSession({ label: "setting-rpc-menu" });
+	const notifications = [];
+	let steps = 0;
+	try {
+		const off = session.onRecord((record) => {
+			if (record.type !== "extension_ui_request") return;
+			if (record.method === "notify") {
+				notifications.push(record);
+				return;
+			}
+			steps += 1;
+			if (record.method === "select") {
+				if (steps === 1) {
+					assert.equal(record.title, "Settings (14)");
+					assert.equal(record.options.length, 14);
+					assert.ok(record.options.includes("defaultSkillCount: 2"));
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "defaultSkillCount: 2",
+					});
+				} else if (steps === 3) {
+					assert.equal(record.title, "Settings (14)");
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "enabled: true",
+					});
+				} else if (steps === 4) {
+					assert.equal(record.title, "enabled");
+					assert.deepEqual(record.options, ["true", "false"]);
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "false",
+					});
+				} else if (steps === 5) {
+					assert.equal(record.title, "Settings (14)");
+					assert.ok(
+						record.options.includes("enabled: false (active true, reload pending.)"),
+					);
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "modelDir: (default)",
+					});
+				} else if (steps === 6) {
+					assert.equal(record.title, "modelDir");
+					assert.deepEqual(record.options, ["Set path...", "Use default (null)"]);
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "Set path...",
+					});
+				} else if (steps === 8) {
+					assert.equal(record.title, "Settings (14)");
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "modelDir: (default)",
+					});
+				} else if (steps === 9) {
+					assert.equal(record.title, "modelDir");
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "Use default (null)",
+					});
+				} else {
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						cancelled: true,
+					});
+				}
+			} else if (record.method === "input") {
+				if (steps === 2) {
+					assert.match(
+						record.title,
+						/^defaultSkillCount \(current 2, range >= 0, default 8\)/,
+					);
+					assert.equal(record.placeholder, "2");
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "",
+					});
+				} else if (steps === 7) {
+					assert.equal(record.title, "modelDir (current (default))");
+					assert.equal(record.placeholder, "");
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "",
+					});
+				} else {
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						cancelled: true,
+					});
+				}
+			}
+		});
+		await session.promptAndWait("/skills setting", "setting-menu");
+		off();
+		assert.equal(steps, 10);
+		const messages = notifications.map((record) => record.message);
+		assert.equal(
+			messages.includes("enabled set to false. Run /reload to apply the changes."),
+			true,
+			`notifications: ${JSON.stringify(messages)}`,
+		);
+		assert.equal(
+			messages.includes("modelDir set to (default). Run /reload to apply the changes."),
+			true,
+			`notifications: ${JSON.stringify(messages)}`,
+		);
+		assert.equal(messages.some((message) => message.includes("defaultSkillCount")), false);
+		assert.equal(readConfig().enabled, false);
+		assert.equal(readConfig().modelDir, null);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("command: reset visible skills from CLI and RPC", async () => {
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+
+	const resetRun = await runPi({ label: "reset-deferred", prompt: "/skills reset deferred" });
+	assertSucceeded(resetRun);
+	assert.equal(resetRun.stdout.trim(), "");
+	assert.equal(resetRun.stderr.trim(), "All 5 visible skills pinned to deferred.");
+	const afterReset = readData();
+	for (const skill of SKILLS) {
+		assert.equal(afterReset.pins[skill.name].tier, "deferred");
+	}
+	assert.equal(afterReset.pins.zeta.tier, "auto");
+	assert.equal(afterReset.usage.alpha.useCount, 10);
+
+	const missingArg = await runPi({ label: "reset-missing-arg", prompt: "/skills reset" });
+	assertSucceeded(missingArg);
+	assert.equal(missingArg.stderr.trim(), "Usage: /skills reset <auto|default|deferred>.");
+
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore(), skills: [] });
+	const emptyRun = await runPi({ label: "reset-empty", prompt: "/skills reset auto" });
+	assertSucceeded(emptyRun);
+	assert.equal(emptyRun.stderr.trim(), "No visible skills to reset.");
+
+	prepareCase({ plugin: true, config: SEPARATE_CONFIG, data: preseedStore() });
+	const session = createRpcSession({ label: "reset-rpc" });
+	const notifications = [];
+	let selectStep = 0;
+	let confirmStep = 0;
+	try {
+		const off = session.onRecord((record) => {
+			if (record.type !== "extension_ui_request") return;
+			if (record.method === "notify") {
+				notifications.push(record);
+				return;
+			}
+			if (record.method === "select") {
+				selectStep += 1;
+				if (selectStep === 1 || selectStep === 3) {
+					assert.equal(record.title, "Choose a pin for all 5 visible skills:");
+					assert.deepEqual(record.options, ["auto", "default", "deferred"]);
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						value: "deferred",
+					});
+				} else {
+					void session.send({
+						type: "extension_ui_response",
+						id: record.id,
+						cancelled: true,
+					});
+				}
+			} else if (record.method === "confirm") {
+				confirmStep += 1;
+				assert.equal(record.title, "Reset skills");
+				assert.equal(record.message, 'Reset all 5 visible skills to "deferred"?');
+				void session.send({
+					type: "extension_ui_response",
+					id: record.id,
+					confirmed: confirmStep === 2,
+				});
+			}
+		});
+
+		await session.promptAndWait("/skills reset", "reset-decline");
+		assert.equal(readData().pins.alpha.tier, "auto");
+		await session.promptAndWait("/skills reset", "reset-select-cancel");
+		assert.equal(readData().pins.alpha.tier, "auto");
+
+		const from = session.records.length;
+		await session.promptAndWait("/skills reset", "reset-accept");
+		const notify = await session.waitFor(
+			(record) =>
+				record.type === "extension_ui_request" &&
+				record.method === "notify" &&
+				String(record.message).includes("All 5 visible skills pinned to deferred."),
+			from,
+			"reset notify",
+		);
+		assert.equal(notify.notifyType, "info");
+		assert.equal(readData().pins.alpha.tier, "deferred");
+		assert.equal(readData().pins.zeta.tier, "auto");
+
+		await session.promptAndWait("/skills reset", "reset-exit");
+		off();
+		assert.equal(selectStep, 4);
+		assert.equal(confirmStep, 2);
+	} finally {
+		await session.close();
+	}
+});
+
+await scenario("host: pi 1.10.0 exports the settings UI primitives", async () => {
+	const wrapper = existsSync(PI_BIN) ? readFileSync(PI_BIN, "utf8") : "";
+	const match = wrapper.match(/"([^"]+\.js)"/);
+	const base = match ? dirname(match[1]) : "/root/.bun/install/global";
+	const script = `
+		const mod = await import(Bun.resolveSync("@earendil-works/pi-tui", ${JSON.stringify(join(base, "x.js"))}));
+		if (typeof mod.SettingsList !== "function") throw new Error("SettingsList export missing");
+		if (typeof mod.Input !== "function") throw new Error("Input export missing");
+		if (typeof mod.SettingsList.prototype.updateValue !== "function") throw new Error("SettingsList.updateValue missing");
+		if (typeof mod.SettingsList.prototype.invalidate !== "function") throw new Error("SettingsList.invalidate missing");
+		if (typeof mod.Input.prototype.setValue !== "function") throw new Error("Input.setValue missing");
+		if (typeof mod.Input.prototype.render !== "function") throw new Error("Input.render missing");
+		console.log("host-exports-ok");
+	`;
+	const output = execFileSync("bun", ["-e", script], { encoding: "utf8" });
+	assert.match(output, /host-exports-ok/);
 });
 
 await scenario("command: pin completing the catalog appends the reload hint", async () => {
