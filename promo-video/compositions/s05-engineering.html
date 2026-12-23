@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="stylesheet" href="../styles/theme.css" />
+    <script src="../vendor/gsap.min.js"></script>
+    <style>
+      .s5-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 28px;
+        margin-bottom: 30px;
+      }
+      .s5-kpi {
+        padding: 32px 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .s5-kpi-val {
+        font-family: var(--font-mono);
+        font-size: 74px;
+        font-weight: 800;
+        line-height: 1.05;
+        letter-spacing: -0.03em;
+      }
+      .s5-kpi-title {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+      .s5-kpi-sub {
+        font-size: 18px;
+        color: var(--text-secondary);
+        line-height: 1.45;
+      }
+
+      .s5-guarantees {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
+      }
+      .s5-pill-card {
+        padding: 20px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .s5-pill-title {
+        font-size: 19px;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+      .s5-pill-desc {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        color: var(--text-secondary);
+        line-height: 1.45;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="s05-engineering"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-bg"></div>
+      <div class="scene-pad">
+        <header class="scene-header" id="s5-header">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span>04 / BENCHMARKS &amp; RELIABILITY</span>
+          </div>
+          <h2 class="scene-title">Verified in Clean Containers. Built for Production.</h2>
+          <p class="scene-subtitle">
+            Every number is measured against real pi CLI runs inside Podman containers and CI evals.
+          </p>
+        </header>
+
+        <!-- Beat 1: 2x2 KPI metrics -->
+        <section class="s5-grid" data-beat="metrics">
+          <article class="card card-cyan s5-kpi" id="s5-kpi-1">
+            <span class="badge badge-cyan" style="width: fit-content;">ECC GLOBAL BENCHMARK</span>
+            <div class="s5-kpi-val" style="color: var(--cyan);">331 → 8</div>
+            <div class="s5-kpi-title">323 Skills Automatically Deferred</div>
+            <div class="s5-kpi-sub">
+              Out of 331 global ECC skills, only 8 default slots stay expanded; the rest load on demand.
+            </div>
+          </article>
+
+          <article class="card card-emerald s5-kpi" id="s5-kpi-2">
+            <span class="badge badge-emerald" style="width: fit-content;">SEMANTIC LATENCY</span>
+            <div class="s5-kpi-val" style="color: var(--emerald);">0.004 ms</div>
+            <div class="s5-kpi-title">Short-Clause Encode p95</div>
+            <div class="s5-kpi-sub">
+              p50 0.0016 ms · background load 57.9 ms · container RSS delta +54.44 MB (budget ≤ 100 MB).
+            </div>
+          </article>
+
+          <article class="card card-amber s5-kpi" id="s5-kpi-3">
+            <span class="badge badge-amber" style="width: fit-content;">TEST COVERAGE</span>
+            <div class="s5-kpi-val" style="color: var(--amber);">478 / 478</div>
+            <div class="s5-kpi-title">Unit &amp; E2E Tests Passing</div>
+            <div class="s5-kpi-sub">
+              40/40 container behavior scenarios · 3/3 strict probes · 51/51 semantic CI samples (pi 1.10.0).
+            </div>
+          </article>
+
+          <article class="card card-cyan s5-kpi" id="s5-kpi-4">
+            <span class="badge badge-slate" style="width: fit-content;">OFFLINE &amp; FAIL-SOFT</span>
+            <div class="s5-kpi-val" style="color: var(--text-primary);">0 Network</div>
+            <div class="s5-kpi-title">100% Offline · Silent Fallback</div>
+            <div class="s5-kpi-sub">
+              SHA-256 verified weights; missing or invalid assets fall back cleanly to lexical matching.
+            </div>
+          </article>
+        </section>
+
+        <!-- Beat 2: Engineering guarantees strip -->
+        <section class="s5-guarantees" id="s5-guarantees" data-beat="guarantees">
+          <div class="card s5-pill-card" id="s5-g-1">
+            <span class="badge badge-cyan" style="width: fit-content;">CONCURRENCY</span>
+            <div class="s5-pill-title">Exclusive File Lock</div>
+            <div class="s5-pill-desc">pid:token linkSync lock<br />additive cross-session merge</div>
+          </div>
+
+          <div class="card s5-pill-card" id="s5-g-2">
+            <span class="badge badge-emerald" style="width: fit-content;">PERSISTENCE</span>
+            <div class="s5-pill-title">Atomic Data Writes</div>
+            <div class="s5-pill-desc">~/.pi/agent/pi-skills-defer/<br />safe across package upgrades</div>
+          </div>
+
+          <div class="card s5-pill-card" id="s5-g-3">
+            <span class="badge badge-amber" style="width: fit-content;">ZERO BUILD</span>
+            <div class="s5-pill-title">Direct jiti Load</div>
+            <div class="s5-pill-desc">peerDependencies: &quot;*&quot;<br />tested on pi 1.9.1 &amp; 1.10.0</div>
+          </div>
+
+          <div class="card s5-pill-card" id="s5-g-4">
+            <span class="badge badge-slate" style="width: fit-content;">PROTOCOL</span>
+            <div class="s5-pill-title">System Role Upgrade</div>
+            <div class="s5-pill-desc">Maps custom → system on<br />openai-completions &amp; responses</div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s5-header", { opacity: 0, y: 18 });
+      gsap.set(["#s5-kpi-1", "#s5-kpi-2", "#s5-kpi-3", "#s5-kpi-4"], { opacity: 0, y: 24, scale: 0.96 });
+      gsap.set(["#s5-g-1", "#s5-g-2", "#s5-g-3", "#s5-g-4"], { opacity: 0, y: 20 });
+
+      tl.to("#s5-header", { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 0.15);
+      tl.to("#s5-kpi-1", { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, 0.55);
+      tl.to("#s5-kpi-2", { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, 1.05);
+      tl.to("#s5-kpi-3", { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, 1.55);
+      tl.to("#s5-kpi-4", { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, 2.05);
+
+      // Beat 2: Engineering guarantees (5.2s local == 50.2s global)
+      tl.to(
+        ["#s5-g-1", "#s5-g-2", "#s5-g-3", "#s5-g-4"],
+        { opacity: 1, y: 0, duration: 0.45, stagger: 0.18, ease: "power2.out" },
+        5.2
+      );
+
+      // Subtle living motion across hold
+      tl.to("#s5-kpi-1", { y: -5, duration: 1.6, ease: "sine.inOut" }, 7.0);
+      tl.to("#s5-kpi-1", { y: 0, duration: 1.6, ease: "sine.inOut" }, 8.6);
+      tl.to("#s5-kpi-2", { y: -5, duration: 1.6, ease: "sine.inOut" }, 7.5);
+      tl.to("#s5-kpi-2", { y: 0, duration: 1.6, ease: "sine.inOut" }, 9.1);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s05-engineering"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

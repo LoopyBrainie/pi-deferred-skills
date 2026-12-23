@@ -1,7 +1,8 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { isConfigRepairError } from "./config.ts";
+import { isConfigRepairError, type ConfigWriteResult } from "./config.ts";
+import type { SettingKey } from "./config-schema.ts";
 import type { Config, PinValue, SkillInfo, StoreData } from "./types.ts";
-import { isPinValue } from "./types.ts";
+import { isPinValue, PIN_VALUES } from "./types.ts";
 
 export interface SetupPlan {
 	stage: "S1" | "S2" | "S3" | "S4";
@@ -16,7 +17,7 @@ export interface SetupPlan {
 export interface SetupState {
 	defaultSkillCount: number;
 	setPins: (entries: Array<{ name: string; pin: PinValue }>) => Promise<void>;
-	setNewSkillDefaultPin: (value: PinValue) => Promise<void>;
+	updateConfig: (key: SettingKey, value: Config[SettingKey]) => ConfigWriteResult;
 	isReady: () => boolean;
 	notify: (message: string, level?: "info" | "warning" | "error") => void;
 	latchPassthrough: () => void;
@@ -94,13 +95,20 @@ function cancelSetup(state: SetupState): false {
 	return false;
 }
 
-function notifyOverflow(state: SetupState, finalDefaultCount: number): void {
-	if (finalDefaultCount > 0 && finalDefaultCount >= state.defaultSkillCount) {
-		state.notify(
-			`With ${finalDefaultCount} default-pinned skills, defaultSkillCount (${state.defaultSkillCount}) leaves no slots for auto skills; all explicit default pins are kept.`,
-			"warning",
-		);
+/** Shared overflow warning for the setup flow and `/skills reset`. */
+export function overflowWarning(
+	finalDefaultCount: number,
+	defaultSkillCount: number,
+): string | undefined {
+	if (finalDefaultCount > 0 && finalDefaultCount >= defaultSkillCount) {
+		return `With ${finalDefaultCount} default-pinned skills, defaultSkillCount (${defaultSkillCount}) leaves no slots for auto skills; all explicit default pins are kept.`;
 	}
+	return undefined;
+}
+
+function notifyOverflow(state: SetupState, finalDefaultCount: number): void {
+	const warning = overflowWarning(finalDefaultCount, state.defaultSkillCount);
+	if (warning) state.notify(warning, "warning");
 }
 
 function finishSetup(state: SetupState, finalDefaultCount: number): true {
@@ -127,7 +135,7 @@ async function writePins(
 
 async function writeDefaultPolicy(value: PinValue, state: SetupState): Promise<boolean> {
 	try {
-		await state.setNewSkillDefaultPin(value);
+		state.updateConfig("newSkillDefaultPin", value);
 		return true;
 	} catch (error) {
 		state.latchPassthrough();
@@ -139,7 +147,7 @@ async function writeDefaultPolicy(value: PinValue, state: SetupState): Promise<b
 	}
 }
 
-const POLICY_OPTIONS = ["auto", "default", "deferred"];
+const POLICY_OPTIONS = [...PIN_VALUES];
 
 /** Run the interactive setup dialogs for stages S1, S2 and S3. */
 export async function runSetupFlow(
@@ -155,7 +163,8 @@ export async function runSetupFlow(
 			POLICY_OPTIONS,
 		);
 		if (policyChoice === undefined) return cancelSetup(state);
-		const policy = policyChoice as PinValue;
+		if (!isPinValue(policyChoice)) return cancelSetup(state);
+		const policy = policyChoice;
 
 		let bulk: PinValue | undefined;
 		if (plan.visibleCount > 0) {
@@ -164,12 +173,13 @@ export async function runSetupFlow(
 				POLICY_OPTIONS,
 			);
 			if (bulkChoice === undefined) return cancelSetup(state);
-			bulk = bulkChoice as PinValue;
+			if (!isPinValue(bulkChoice)) return cancelSetup(state);
+			bulk = bulkChoice;
 		}
 
 		if (!(await writeDefaultPolicy(policy, state))) return false;
 		if (bulk !== undefined) {
-			const entries = plan.unpinnedNames.map((name) => ({ name, pin: bulk as PinValue }));
+			const entries = plan.unpinnedNames.map((name) => ({ name, pin: bulk }));
 			if (!(await writePins(entries, state))) return false;
 		}
 
@@ -184,7 +194,8 @@ export async function runSetupFlow(
 			POLICY_OPTIONS,
 		);
 		if (policyChoice === undefined) return cancelSetup(state);
-		const policy = policyChoice as PinValue;
+		if (!isPinValue(policyChoice)) return cancelSetup(state);
+		const policy = policyChoice;
 
 		if (!(await writeDefaultPolicy(policy, state))) return false;
 		const entries = plan.unpinnedNames.map((name) => ({ name, pin: policy }));

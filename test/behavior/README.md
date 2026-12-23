@@ -8,26 +8,35 @@ provider requests it sends with and without `pi-skills-defer`.
 ```bash
 podman build -t pi-skills-defer-behavior:local -f test/behavior/Containerfile .
 mkdir -p test/behavior/artifacts
-podman run --rm \
+podman run --rm --network=none \
   -e CAPTURE_DIR=/artifacts/captures \
   -e REPORT_PATH=/artifacts/report.json \
   -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
   pi-skills-defer-behavior:local
 ```
 
-The image is based on `oven/bun:1`. It first installs `git` and 331 global
-skills from `affaan-m/ECC` into `/root/.agents/skills` with `bunx skills add`
-(kept above the pi layer because skills change less often than pi), then
-installs `@earendil-works/pi-coding-agent@1.10.0` with
+`podman build` still needs network access to install packages and assets; the
+default `podman run` above uses `--network=none` so the behavior tests prove
+offline execution. The image is based on `oven/bun:1.4.5` and asserts the Bun
+version plus a missing-package `--no-install` smoke check at build time. It
+first installs `git` and the global ECC skills from `affaan-m/ECC` into
+`/root/.agents/skills` with `bunx skills add` (kept above the pi layer because
+skills change less often than pi; the current image contains 332 skills, while
+the earlier baseline was 331), then installs
+`@earendil-works/pi-coding-agent@1.10.0` with
 `bun install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0`. The
 published CLI entry point has a `#!/usr/bin/env node` shebang, so the image
 replaces the generated symlink with a small wrapper that runs the same bundle
-through `bun`. It then runs `model-package/scripts/prepare-assets.mjs
---assets-only` against the checked-in manifest to download the pinned
-semantic model and compile `vocab.bin` into `/opt/pi-skills-defer-model`
-(validating file sizes and SHA-256 hashes), and removes the temporary script
-and manifest. The package itself (including `test/fixtures/trigger-eval.json`)
-is copied to `/opt/pi-skills-defer` and installed into `/root/.pi/agent` with
+through `bun --no-install`. `ENV NODE_PATH=/root/.bun/install/global/node_modules`
+lets container scripts resolve the globally installed pi packages without a
+local `node_modules`, and all container Bun script invocations use
+`--no-install` to avoid network auto-install. It then runs
+`model-package/scripts/prepare-assets.mjs --assets-only` against the checked-in
+manifest to download the pinned semantic model and compile `vocab.bin` into
+`/opt/pi-skills-defer-model` (validating file sizes and SHA-256 hashes), and
+removes the temporary script and manifest. The package itself (including
+`test/behavior/`, `test/release/` and `test/fixtures/trigger-eval.json`) is
+copied to `/opt/pi-skills-defer` and installed into `/root/.pi/agent` with
 `pi install`; `models.json` configures the `openrouter-free` Responses provider
 (`openrouter/free`, context window 200000, key from `$OPENROUTER_API_KEY`) and
 the default model.
@@ -55,6 +64,13 @@ podman run --rm -it --network host \
 
 podman secret rm pi-openrouter-manual
 ```
+
+Because the `pi` wrapper uses `--no-install`, module resolution inside the
+manual TUI and `run-real.mjs` does not auto-install the optional model package.
+To test semantic behavior there, explicitly configure the baked model
+directory, for example with `/skills setting modelDir /opt/pi-skills-defer-model`
+(or set `modelDir` in the mounted `config.json`) before launching; otherwise the
+plugin uses lexical search only.
 
 ## How the comparison works
 
@@ -93,10 +109,16 @@ podman secret rm pi-openrouter-manual
 
 The core scenarios cover separate and takeover rendering, no-defer, reader
 modes, foreign-extension conflicts, search hits/triggers/misses, usage
-tracking, command output in print/JSON/RPC modes (`/skills setting`,
-`pin/auto/defer`, `show`, ready counts, disabled notice, not-ready guidance
-and the per-session `[pi-skills-defer]` warning), RPC `setting` passthrough,
-the RPC skills menu (filter/search/clear/pin/write failure), compaction,
+tracking, command output in print/JSON/RPC modes (all four `/skills setting`
+forms, validation errors, `enabled:false` setting escape, corrupt-config
+fail-fast, `pin/auto/defer`, `show`, ready counts, disabled notice, not-ready
+guidance and the per-session `[pi-skills-defer]` warning), RPC `setting`
+passthrough, the RPC settings menu (field list with pending annotations,
+boolean/number inputs with empty-string cancel, two-step `modelDir`, outer and
+inner cancels), `/skills reset` (print and RPC select/confirm Yes/No/Cancel,
+visible-only writes with historical pins preserved, empty-visible notice),
+host export compatibility for `SettingsList`/`Input`, the RPC skills menu
+(filter/search/clear/pin/write failure), compaction,
 pin/auto and session-switch epochs, model switching, structural skill changes
 (including a newly discovered skill without a pin entering passthrough), and
 cross-run byte stability. They also cover the automatic
@@ -111,9 +133,15 @@ invalid `modelDir` warning once while lexical matching still pushes. Custom-mess
 custom-trigger checks, `/reload`/resume/fork and `context_edit` dedupe are
 covered by `test/e2e.test.ts` and are intentionally absent here.
 
-Recorded clean-container result (2026-12-20, pi 1.10.0): 40/40 core scenarios
-and 3/3 strict probes passed, `report.json` `ok: true`, exit code 0;
-`requestBytes` lists every captured request's raw byte size.
+Recorded clean-container result (2026-12-23, pi 1.10.0, `checkedAt:
+2026-12-23T11:47:38.529Z`): after rebuilding the image with Bun 1.4.5, the
+`--no-install` wrapper and the scenario-level semantic-preload isolation, the
+offline `--network=none` run passed 46/46 core scenarios (`report.json` `ok:
+true`, exit code 0) with 3/3 strict probes passing. The earlier 2026-12-23 run
+recorded 41 passed and 5 failed (`ok: false`: four `availability:` harness
+timeouts and one exact-stderr assertion mismatch); that failure record and the
+2026-12-20 baseline (40/40 core scenarios, `ok: true`, exit code 0) are kept
+for history. `requestBytes` lists every captured request's raw byte size.
 
 For non-interactive commands, print mode keeps stdout empty and JSON mode keeps
 stdout as parseable JSONL with no plugin text; command output and the per-session
@@ -146,21 +174,22 @@ authorization/verification status.
 ## Semantic evaluation
 
 `run-semantic-eval.mjs` runs the production trigger pipeline inside the image
-against the 331 installed ECC skills and `test/fixtures/trigger-eval.json`
-(6 replay cases plus 51 CI samples, including semantic-sensitive positives and
-near-threshold hard negatives). It reuses `extractTriggers` and
+against the 332 installed ECC skills (the earlier baseline was 331) and
+`test/fixtures/trigger-eval.json` (6 replay cases plus 51 CI samples, including
+semantic-sensitive positives and near-threshold hard negatives). It reuses
+`extractTriggers` and
 `buildTriggerCandidates`, asserts every skill referenced by the fixture is in
 the deferred set, prints `PI_SKILLS_DEFER_SEMANTIC_EVAL <json>`, and writes
 `REPORT_PATH`:
 
 ```bash
-podman run --rm \
+podman run --rm --network=none \
   -e MODEL_DIR=/opt/pi-skills-defer-model \
   -e EVAL_SKILLS_DIR=/root/.agents/skills \
   -e REPORT_PATH=/artifacts/semantic-eval.json \
   -v "$PWD/test/behavior/artifacts:/artifacts:Z" \
   pi-skills-defer-behavior:local \
-  bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
+  bun --no-install /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
 ```
 
 The report covers `ok`, `state`/`stateReady`, model metadata, `deferredTargets`
@@ -168,13 +197,15 @@ The report covers `ok`, `state`/`stateReady`, model metadata, `deferredTargets`
 machine-dependent), `indexMs`, RSS baseline/delta (≤100 MB; baseline before
 load, measured after load + warmup + GC), encode latency percentiles for short
 clauses and the #14 prompt, replay details, CI sample results, `gates`, and
-`warnings`. Recorded result (2026-12-20, container): `ok: true`, state ready,
-331 skills / 323 deferred, `deferredTargets.missing=[]`, loadMs 57.88
-(≤3000), indexMs 34.59, RSS delta 54.44 MB (≤100), short-clause p50 0.0016 /
-p95 0.0039 / p99 0.0105 ms (≤1 / ≤2), #14 p50 0.0174 / p95 0.0377 / p99
-0.0639 ms (≤5), replay 6/6, CI 51/51, all gates true; #10/#12/#20 produce no
-update, #14 recalls `api-design` plus `kotlin-patterns`/`continuous-learning`,
-and #22 matches the lexical result.
+`warnings`. Recorded result (2026-12-23, container, `checkedAt:
+2026-12-23T11:47:44.138Z`, offline `--network=none`): `ok: true`, state ready,
+332 skills / 324 deferred (the rebuilt image picked up one additional
+upstream ECC skill; earlier record: 331 / 323), `deferredTargets.missing=[]`,
+loadMs 130.35 (≤3000), indexMs 61.7, RSS delta 57.52 MB (≤100), short-clause
+p50 0.0057 / p95 0.0119 / p99 0.0269 ms (≤1 / ≤2), #14 p50 0.0495 / p95 0.0805
+/ p99 0.1032 ms (≤5), replay 6/6, CI 51/51, all gates true; #10/#12/#20 produce
+no update, #14 recalls `api-design` plus
+`kotlin-patterns`/`continuous-learning`, and #22 matches the lexical result.
 
 ## Anthropic payload experiment
 
@@ -183,7 +214,7 @@ the production `AVAILABILITY_SYSTEM_UPGRADE_APIS` whitelist. Run it locally
 without credentials or network:
 
 ```bash
-bun test/behavior/run-anthropic-payload.mjs
+bun --no-install test/behavior/run-anthropic-payload.mjs
 ```
 
 It starts a local Anthropic-compatible stub on `127.0.0.1`, calls

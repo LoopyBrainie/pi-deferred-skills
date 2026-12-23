@@ -72,7 +72,7 @@ fi
 
 if [ "$AUDIT_ONLY" -eq 0 ] && [ "$SKIP_BEHAVIOR" -eq 0 ]; then
   echo "=== [1/4] Core behavior suite (run-behavior.mjs) ==="
-  podman run --rm \
+  podman run --rm --network=none \
     -e CAPTURE_DIR=/artifacts/captures \
     -e REPORT_PATH=/artifacts/report.json \
     -v "$ARTIFACTS_DIR:/artifacts:Z" \
@@ -81,29 +81,29 @@ fi
 
 if [ "$AUDIT_ONLY" -eq 0 ] && [ "$SKIP_SEMANTIC" -eq 0 ]; then
   echo "=== [2/4] Semantic eval gate (run-semantic-eval.mjs) ==="
-  podman run --rm \
+  podman run --rm --network=none \
     -e MODEL_DIR=/opt/pi-skills-defer-model \
     -e EVAL_SKILLS_DIR=/root/.agents/skills \
     -e REPORT_PATH=/artifacts/semantic-eval.json \
     -v "$ARTIFACTS_DIR:/artifacts:Z" \
     "$IMAGE" \
-    bun /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
+    bun --no-install /opt/pi-skills-defer/test/behavior/run-semantic-eval.mjs
 fi
 
 if [ "$AUDIT_ONLY" -eq 0 ]; then
-  echo "=== [3/4] 3-arm A/B + 331-skill experiment (run-ab-experiment.mjs) ==="
-  podman run --rm \
+  echo "=== [3/4] 3-arm A/B + full ECC-skill experiment (run-ab-experiment.mjs) ==="
+  podman run --rm --network=none \
     -e AB_CAPTURE_DIR=/artifacts/release-audit/captures \
     -e AB_REPORT_PATH=/artifacts/release-audit/ab-experiment.json \
     -e MODEL_DIR=/opt/pi-skills-defer-model \
     -e EVAL_SKILLS_DIR=/root/.agents/skills \
     -v "$ARTIFACTS_DIR:/artifacts:Z" \
     "$IMAGE" \
-    bun /opt/pi-skills-defer/test/release/run-ab-experiment.mjs
+    bun --no-install /opt/pi-skills-defer/test/release/run-ab-experiment.mjs
 fi
 
 echo "=== [4/4] Post-processing intervention audit (audit-intervention.mjs) ==="
-podman run --rm \
+podman run --rm --network=none \
   -e BEHAVIOR_CAPTURE_DIR=/artifacts/captures \
   -e BEHAVIOR_REPORT_PATH=/artifacts/report.json \
   -e SEMANTIC_EVAL_PATH=/artifacts/semantic-eval.json \
@@ -112,7 +112,7 @@ podman run --rm \
   -e AUDIT_OUT_DIR=/artifacts/release-audit \
   -v "$ARTIFACTS_DIR:/artifacts:Z" \
   "$IMAGE" \
-  bun /opt/pi-skills-defer/test/release/audit-intervention.mjs
+  bun --no-install /opt/pi-skills-defer/test/release/audit-intervention.mjs
 
 echo ""
 echo "Release audit artifacts:"

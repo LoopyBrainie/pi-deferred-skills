@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="stylesheet" href="../styles/theme.css" />
+    <script src="../vendor/gsap.min.js"></script>
+    <style>
+      .s1-hook {
+        position: absolute;
+        inset: 0;
+        padding: 150px 100px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 28px;
+      }
+      .s1-hook h1 {
+        font-size: 86px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.12;
+        color: var(--text-primary);
+      }
+      .s1-hook h1 span {
+        color: var(--amber);
+      }
+      .s1-hook p {
+        font-size: 30px;
+        color: var(--text-secondary);
+        max-width: 1180px;
+        line-height: 1.45;
+      }
+
+      .s1-bloat {
+        position: absolute;
+        inset: 0;
+        padding: 72px 88px 86px;
+        display: grid;
+        grid-template-columns: 1.24fr 0.76fr;
+        gap: 44px;
+        align-items: center;
+      }
+      .s1-stack-panel {
+        padding: 24px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        height: 780px;
+        overflow: hidden;
+        position: relative;
+      }
+      .s1-stack-list {
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+        flex: 1;
+        overflow: hidden;
+      }
+      .s1-stack-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 2px;
+      }
+      .s1-skill-item {
+        background: var(--bg-code);
+        border: 1px solid rgba(251, 113, 133, 0.28);
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-family: var(--font-mono);
+        font-size: 15.5px;
+        line-height: 1.42;
+        color: var(--text-secondary);
+      }
+      .s1-fade-bottom {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-top: 8px;
+        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        flex-shrink: 0;
+      }
+
+      .s1-meter-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .s1-counter-card {
+        padding: 36px 38px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .s1-counter-num {
+        font-family: var(--font-mono);
+        font-size: 108px;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.04em;
+        color: var(--coral);
+      }
+      .s1-bar-track {
+        height: 18px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.14);
+        overflow: hidden;
+        margin-top: 8px;
+      }
+      .s1-bar-fill {
+        height: 100%;
+        width: 100%;
+        transform-origin: left center;
+        background: linear-gradient(90deg, var(--amber), var(--coral));
+        border-radius: 999px;
+      }
+      .s1-tax-card {
+        padding: 26px 32px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .s1-beam {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 180px;
+        left: -220px;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(56, 189, 248, 0.38) 50%,
+          rgba(52, 211, 153, 0.25) 75%,
+          transparent 100%
+        );
+        pointer-events: none;
+        z-index: 20;
+      }
+
+      .s1-reveal {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 24px;
+        padding: 100px;
+      }
+      .s1-hero-mark {
+        font-family: var(--font-mono);
+        font-size: 104px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 1.05;
+        color: var(--text-primary);
+      }
+      .s1-hero-mark .accent-cyan {
+        color: var(--cyan);
+      }
+      .s1-hero-mark .accent-emerald {
+        color: var(--emerald);
+      }
+      .s1-reveal-sub {
+        font-size: 32px;
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+      .s1-reveal-pills {
+        display: flex;
+        gap: 16px;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="s01-problem"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-bg"></div>
+
+      <!-- Beat 1: Hook -->
+      <section id="s1-hook" class="s1-hook" data-beat="hook">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          <span>PI PACKAGE · v0.1.0-alpha</span>
+        </div>
+        <h1>100+ pi <span>Skills</span> Installed?</h1>
+        <p>Every turn pays a fixed token tax for skill descriptions you never use.</p>
+      </section>
+
+      <!-- Beat 2: Bloat waterfall + telemetry -->
+      <section id="s1-bloat" class="s1-bloat" data-beat="bloat">
+        <div class="card card-coral s1-stack-panel">
+          <div class="s1-stack-header">
+            <span class="mono" style="font-size: 20px; font-weight: 700; color: var(--coral);">
+              &lt;available_skills&gt; Injected in Full into System Prompt
+            </span>
+            <span class="badge badge-coral">EVERY REQUEST</span>
+          </div>
+
+          <div class="s1-stack-list">
+            <div class="s1-skill-item" id="s1-sk-1">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">pdf-tools</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Extract text, tables, and layouts from PDF files with OCR fallback...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+            <div class="s1-skill-item" id="s1-sk-2">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">csv-tools</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Parse, transform, aggregate, and convert spreadsheets and large CSVs...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+            <div class="s1-skill-item" id="s1-sk-3">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">docker-ops</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Build multi-stage containers, debug networking, and audit Podman secrets...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+            <div class="s1-skill-item" id="s1-sk-4">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">api-design</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Design versioned REST &amp; GraphQL contracts with strict OpenAPI schemas...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+            <div class="s1-skill-item" id="s1-sk-5">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">kotlin-patterns</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Idiomatic coroutines, sealed classes, and Spring Boot backend patterns...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+            <div class="s1-skill-item" id="s1-sk-6">
+              <span class="xml-tag-coral">&lt;skill&gt;</span> <span class="xml-val">sql-tuning</span><br />
+              <span class="xml-dim">  &lt;description&gt;</span>Analyze EXPLAIN plans, composite indexes, and PostgreSQL lock contention...<span class="xml-dim">&lt;/description&gt;</span>
+            </div>
+          </div>
+
+          <div class="s1-fade-bottom">
+            <span class="badge badge-amber">… plus 325 more skill descriptions burning your context budget</span>
+          </div>
+        </div>
+
+        <div class="s1-meter-panel">
+          <div class="card card-coral s1-counter-card">
+            <span class="mono" style="font-size: 18px; color: var(--text-secondary); letter-spacing: 0.04em;">
+              SKILLS INJECTED INTO SYSTEM PROMPT
+            </span>
+            <div class="s1-counter-num" id="s1-count">60</div>
+            <div class="s1-bar-track">
+              <div class="s1-bar-fill" id="s1-bar"></div>
+            </div>
+            <span style="font-size: 20px; color: var(--text-secondary); line-height: 1.45;">
+              Even 60 skills add thousands of routing tokens; at 331 global ECC skills, the tax multiplies.
+            </span>
+          </div>
+
+          <div class="card card-amber s1-tax-card">
+            <span class="badge badge-amber" style="width: fit-content;">CONTEXT TAX</span>
+            <div style="font-size: 25px; font-weight: 700; color: var(--text-primary);">
+              Most conversations only need 1–2 skills
+            </div>
+            <div style="font-size: 19px; color: var(--text-secondary); line-height: 1.45;">
+              By default, pi renders every skill&apos;s full &lt;description&gt; into the system prompt on every request.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sweep Beam -->
+      <div class="s1-beam" id="s1-beam"></div>
+
+      <!-- Beat 3: Hero Reveal -->
+      <section id="s1-reveal" class="s1-reveal" data-beat="reveal">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          <span>DEFERRED SKILL CATALOG FOR PI</span>
+        </div>
+        <div class="s1-hero-mark">
+          pi-<span class="accent-cyan">skills</span>-<span class="accent-emerald">defer</span>
+        </div>
+        <p class="s1-reveal-sub">Keep most of your pi skills out of the system prompt until they matter.</p>
+        <div class="s1-reveal-pills">
+          <span class="badge badge-cyan">Two-Tier · 8 Default Slots</span>
+          <span class="badge badge-emerald">Auto-Push + Offline Semantic</span>
+          <span class="badge badge-slate">Byte-Identical Prefix Cache</span>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const countEl = document.getElementById("s1-count");
+      const counterState = { val: 60 };
+
+      // Initial hidden states
+      gsap.set("#s1-hook", { opacity: 0, y: 24 });
+      gsap.set("#s1-bloat", { opacity: 0 });
+      gsap.set(".s1-skill-item", { opacity: 0, y: 22 });
+      gsap.set("#s1-bar", { scaleX: 0.18 });
+      gsap.set("#s1-reveal", { opacity: 0, scale: 0.94, y: 18 });
+      gsap.set("#s1-beam", { opacity: 0, x: 0 });
+
+      // Beat 1: Hook (0.0 -> 3.0)
+      tl.to("#s1-hook", { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 0.15);
+      tl.to("#s1-hook", { opacity: 0, y: -32, duration: 0.45, ease: "power2.in" }, 2.75);
+
+      // Beat 2: Bloat stack (3.0 -> 7.1)
+      tl.to("#s1-bloat", { opacity: 1, duration: 0.35, ease: "power2.out" }, 3.05);
+      tl.to(
+        ".s1-skill-item",
+        { opacity: 1, y: 0, duration: 0.38, stagger: 0.24, ease: "power2.out" },
+        3.15
+      );
+      tl.to(
+        counterState,
+        {
+          val: 331,
+          duration: 2.3,
+          ease: "power2.out",
+          onUpdate: () => {
+            countEl.textContent = String(Math.round(counterState.val));
+          },
+        },
+        3.35
+      );
+      tl.to("#s1-bar", { scaleX: 1, duration: 2.3, ease: "power2.out" }, 3.35);
+
+      // Subtle continuous breathing on bloat before sweep
+      tl.to("#s1-bloat", { opacity: 0, scale: 0.96, duration: 0.42, ease: "power2.in" }, 6.9);
+
+      // Luminous beam sweep at 7.05s
+      tl.set("#s1-beam", { opacity: 1 }, 7.0);
+      tl.to("#s1-beam", { x: 2240, duration: 0.68, ease: "power2.inOut" }, 7.0);
+      tl.set("#s1-beam", { opacity: 0 }, 7.72);
+
+      // Beat 3: Hero Reveal (7.2 -> 10.0)
+      tl.to("#s1-reveal", { opacity: 1, scale: 1, y: 0, duration: 0.62, ease: "power3.out" }, 7.22);
+      tl.fromTo(
+        ".s1-reveal-pills .badge",
+        { opacity: 0, y: 14 },
+        { opacity: 1, y: 0, duration: 0.38, stagger: 0.12, ease: "power2.out" },
+        7.65
+      );
+      // Gentle float drift through end so motion stays alive
+      tl.to("#s1-reveal", { y: -8, duration: 2.1, ease: "sine.inOut" }, 7.85);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s01-problem"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

@@ -93,6 +93,14 @@ function readRawIfExists(path) {
 	return readFileSync(path, "utf8");
 }
 
+function findCaptureBySuffix(dir, suffix) {
+	if (!existsSync(dir)) return null;
+	const match = readdirSync(dir)
+		.filter((name) => name.endsWith(suffix))
+		.sort()[0];
+	return match ? readRawIfExists(join(dir, match)) : null;
+}
+
 function messageText(message) {
 	if (typeof message?.content === "string") return message.content;
 	if (Array.isArray(message?.content)) {
@@ -386,6 +394,7 @@ function main() {
 	const eccComparisons = [];
 	const fixtureComparisons = [];
 	const multiTurnBill = [];
+	const eccTotal = abReport?.catalog?.totalSkills ?? 0;
 
 	if (abReport) {
 		for (const proto of ["completions", "responses"]) {
@@ -399,7 +408,7 @@ function main() {
 					const mBase = measurePayload(baseRaw);
 					const mA = measurePayload(aRaw);
 					eccComparisons.push(
-						buildComparisonRow(`331 ECC / ${proto} / Treatment A (separate)`, mBase, mA),
+						buildComparisonRow(`${eccTotal} ECC / ${proto} / Treatment A (separate)`, mBase, mA),
 					);
 				}
 			}
@@ -410,7 +419,7 @@ function main() {
 					const mBase = measurePayload(baseRaw);
 					const mB = measurePayload(bRaw);
 					eccComparisons.push(
-						buildComparisonRow(`331 ECC / ${proto} / Treatment B (separate)`, mBase, mB),
+						buildComparisonRow(`${eccTotal} ECC / ${proto} / Treatment B (separate)`, mBase, mB),
 					);
 				}
 			}
@@ -422,7 +431,7 @@ function main() {
 				if (baseRaw && tkRaw) {
 					eccComparisons.push(
 						buildComparisonRow(
-							"331 ECC / completions / Treatment A (takeover)",
+							`${eccTotal} ECC / completions / Treatment A (takeover)`,
 							measurePayload(baseRaw),
 							measurePayload(tkRaw),
 						),
@@ -460,10 +469,10 @@ function main() {
 	}
 
 	// Also quantify 5-skill behavior fixture captures if present.
-	const fixBase = readRawIfExists(join(BEHAVIOR_CAPTURE_DIR, "r02-disabled-baseline-request-1.json"));
-	const fixDisabled = readRawIfExists(join(BEHAVIOR_CAPTURE_DIR, "r03-disabled-plugin-request-1.json"));
-	const fixSeparate = readRawIfExists(join(BEHAVIOR_CAPTURE_DIR, "r05-separate-plugin-request-1.json"));
-	const fixTakeover = readRawIfExists(join(BEHAVIOR_CAPTURE_DIR, "r13-takeover-plugin-request-1.json"));
+	const fixBase = findCaptureBySuffix(BEHAVIOR_CAPTURE_DIR, "-disabled-baseline-request-1.json");
+	const fixDisabled = findCaptureBySuffix(BEHAVIOR_CAPTURE_DIR, "-disabled-plugin-request-1.json");
+	const fixSeparate = findCaptureBySuffix(BEHAVIOR_CAPTURE_DIR, "-separate-plugin-request-1.json");
+	const fixTakeover = findCaptureBySuffix(BEHAVIOR_CAPTURE_DIR, "-takeover-plugin-request-1.json");
 	if (fixBase && fixDisabled) {
 		fixtureComparisons.push(
 			buildComparisonRow(
@@ -507,7 +516,7 @@ function main() {
 	};
 
 	// ------------------------------------------------------------------
-	// 3. Zero Side-Effects Proof (7 checks)
+	// 3. Zero Side-Effects Proof (8 checks)
 	// ------------------------------------------------------------------
 	const check1FixtureMatch =
 		fixBase !== null && fixDisabled !== null && fixBase === fixDisabled;
@@ -565,8 +574,19 @@ function main() {
 	const outputChannelScenario = behaviorReport?.scenarios?.find((s) =>
 		String(s.name).includes("non-interactive output uses stderr"),
 	);
+	const settingCliScenario = behaviorReport?.scenarios?.find((s) =>
+		String(s.name).includes("setting CLI forms validate, write and keep stdout clean"),
+	);
+	const mgmtProbes = abReport?.managementProbes ?? null;
+	const mgmtStdoutEmpty = mgmtProbes
+		? mgmtProbes.settingDisabledEscapeAndWire?.cliStdoutEmpty === true &&
+			mgmtProbes.settingCorruptConfigFailFast?.cliStdoutEmpty === true &&
+			mgmtProbes.resetFullEccBatchAndWire?.cliStdoutEmpty === true
+		: true;
 	const outputChannelOk =
-		(outputChannelScenario?.status === "pass") &&
+		outputChannelScenario?.status === "pass" &&
+		(settingCliScenario === undefined || settingCliScenario.status === "pass") &&
+		mgmtStdoutEmpty &&
 		(abReport ? abReport.byteIdentity.completions.controlStderrBytes === 0 : true);
 
 	const degradeOk = abReport ? abReport.checks.degradePassed : false;
@@ -574,12 +594,36 @@ function main() {
 	const behaviorOk = behaviorReport ? behaviorReport.ok === true : false;
 	const semanticEvalOk = semanticEval ? semanticEval.ok === true : null;
 
+	const managementScenarioNeedles = [
+		"setting CLI forms validate, write and keep stdout clean",
+		"disabled state blocks list/reset but allows setting",
+		"setting fail-fast on corrupt config",
+		"setting RPC menu covers fields, cancels and two-step modelDir",
+		"reset visible skills from CLI and RPC",
+		"host: pi 1.10.0 exports the settings UI primitives",
+	];
+	const managementBehaviorResults = managementScenarioNeedles.map((needle) =>
+		behaviorReport?.scenarios?.find((s) => String(s.name).includes(needle)),
+	);
+	const managementBehaviorPassed = managementBehaviorResults.filter((s) => s?.status === "pass").length;
+	const managementBehaviorOk = behaviorReport
+		? managementBehaviorPassed === managementScenarioNeedles.length
+		: true;
+	const managementProbesOk = abReport ? abReport.checks?.managementPassed === true : false;
+	const managementProbesPassed = mgmtProbes
+		? [
+				mgmtProbes.settingDisabledEscapeAndWire,
+				mgmtProbes.settingCorruptConfigFailFast,
+				mgmtProbes.resetFullEccBatchAndWire,
+			].filter((p) => p?.pass === true).length
+		: 0;
+
 	const zeroSideEffectsChecks = [
 		{
 			id: "enabled-false-byte-identical",
 			title: "`enabled: false` 与纯 baseline 原始请求体逐字节一致",
 			pass: check1FixtureMatch && check1AbMatch,
-			evidence: `5-skill fixture: ${check1FixtureMatch}; 331 ECC completions & responses: ${check1AbMatch}`,
+			evidence: `5-skill fixture: ${check1FixtureMatch}; ${eccTotal} ECC completions & responses: ${check1AbMatch}`,
 		},
 		{
 			id: "default-skills-verbatim",
@@ -603,7 +647,7 @@ function main() {
 			id: "output-channel-isolation",
 			title: "非交互模式 stdout 隔离（诊断仅走 stderr）",
 			pass: outputChannelOk,
-			evidence: `behavior scenario=${outputChannelScenario?.status ?? "missing"}; control stderr=${abReport?.byteIdentity.completions.controlStderrBytes ?? "n/a"}B`,
+			evidence: `behavior output=${outputChannelScenario?.status ?? "missing"}, setting-cli=${settingCliScenario?.status ?? "missing"}; mgmt stdout empty=${mgmtStdoutEmpty}; control stderr=${abReport?.byteIdentity.completions.controlStderrBytes ?? "n/a"}B`,
 		},
 		{
 			id: "fail-soft-degradation",
@@ -616,6 +660,12 @@ function main() {
 			title: "核心行为套件与严格 probe 全过（含语义门禁）",
 			pass: behaviorOk && (semanticEvalOk === null || semanticEvalOk === true),
 			evidence: `behavior report ok=${behaviorOk} (${behaviorReport?.scenarios?.filter((s) => s.status === "pass").length ?? 0}/${behaviorReport?.scenarios?.length ?? 0}, probes ${behaviorReport?.probes?.filter((p) => p.status === "pass").length ?? 0}/${behaviorReport?.probes?.length ?? 0}); semantic-eval ok=${semanticEvalOk ?? "skipped"}`,
+		},
+		{
+			id: "management-commands-safe",
+			title: "`/skills setting` 与 `/skills reset` 契约、fail-fast 与全量 ECC 安全性",
+			pass: managementProbesOk && managementBehaviorOk,
+			evidence: `stage-f probes=${managementProbesPassed}/3 (pass=${managementProbesOk}); behavior mgmt/host=${managementBehaviorPassed}/${managementScenarioNeedles.length}`,
 		},
 	];
 
@@ -688,6 +738,7 @@ function main() {
 			? {
 					rpcSessions: abReport.rpcSessions,
 					degradeProbes: abReport.degradeProbes,
+					managementProbes: abReport.managementProbes ?? null,
 					corpusDeltaRows: abReport.corpus.deltaRows,
 				}
 			: null,
@@ -727,7 +778,7 @@ function main() {
 	md.push("");
 
 	if (multiTurnBill.length > 0) {
-		md.push("### 1.2 8 轮会话累计上下文账单（331 ECC 技能）");
+		md.push(`### 1.2 8 轮会话累计上下文账单（${eccTotal} ECC 技能）`);
 		md.push("");
 		md.push("| 协议 | 对照组 | 轮次 | 累计请求 (B / est. tok) | 累计注入 `<system-availability-update>` (B / 块) |");
 		md.push("|---|---|---:|---:|---:|");
@@ -746,7 +797,7 @@ function main() {
 		`- **总览**：检查 \`${prefixStability.totalTransitions}\` 次相邻请求跳转，意外破坏 **\`${prefixStability.unexpectedBreaks}\`**，预期边界跳转 \`${prefixStability.expectedBoundaries}\`（compaction / session-switch / model-switch）。`,
 	);
 	md.push(
-		`- **release-ab（331 技能）**：\`${abPrefix.multiTurnRuns}\` 个多轮会话 / \`${abPrefix.totalTransitions}\` 次跳转 / 意外破坏 \`${abPrefix.unexpectedBreaks}\``,
+		`- **release-ab（${eccTotal} 技能）**：\`${abPrefix.multiTurnRuns}\` 个多轮会话 / \`${abPrefix.totalTransitions}\` 次跳转 / 意外破坏 \`${abPrefix.unexpectedBreaks}\``,
 	);
 	md.push(
 		`- **behavior（核心套件）**：\`${behaviorPrefix.multiTurnRuns}\` 个多轮会话 / \`${behaviorPrefix.totalTransitions}\` 次跳转 / 意外破坏 \`${behaviorPrefix.unexpectedBreaks}\``,
@@ -896,7 +947,27 @@ function main() {
 		);
 		md.push("");
 
-		md.push("### 5.3 全量 57 样本 A/B 轨迹表");
+		md.push("### 5.3 管理命令发布探针（`/skills setting` & `/skills reset`，全量 ECC）");
+		md.push("");
+		if (abReport.managementProbes) {
+			const p1 = abReport.managementProbes.settingDisabledEscapeAndWire;
+			const p2 = abReport.managementProbes.settingCorruptConfigFailFast;
+			const p3 = abReport.managementProbes.resetFullEccBatchAndWire;
+			md.push("| 探针 | 状态 | 关键证据 |");
+			md.push("|---|:---:|---|");
+			md.push(
+				`| \`${p1.id}\` | ${p1.pass ? "PASS" : "FAIL"} | lines=${p1.listLines}/14, unknownKeyPreserved=${p1.unknownKeyPreserved}, blockedReset=${p1.blockedResetClean}, clampedMax=${p1.clampedMaxSearchResults}, wire=${p1.wireDefaultCount}/${p1.wireDeferredCount} (expected ${p1.expectedDeferredCount} deferred), stdoutEmpty=${p1.cliStdoutEmpty} |`,
+			);
+			md.push(
+				`| \`${p2.id}\` | ${p2.pass ? "PASS" : "FAIL"} | jsonError=${p2.hasJsonError}, repairGuidance=${p2.hasRepairGuidance}, suppressedDefaults=${p2.suppressedDefaults}, fileUnchanged=${p2.fileUnchanged}, stdoutEmpty=${p2.cliStdoutEmpty} |`,
+			);
+			md.push(
+				`| \`${p3.id}\` | ${p3.pass ? "PASS" : "FAIL"} | visible=${p3.visibleCount}, defer=${p3.resetDeferredMs}ms, default=${p3.resetDefaultMs}ms, allDeferredSys=${p3.allDeferredSystemBytes}B, wireDefer=${p3.wireDeferredCount}, wireDefault=${p3.wireDefaultCount}, histPreserved=${p3.historicalPinPreserved}, usagePreserved=${p3.usagePreserved}, overflowWarn=${p3.overflowWarningEmitted}, stdoutEmpty=${p3.cliStdoutEmpty} |`,
+			);
+			md.push("");
+		}
+
+		md.push("### 5.4 全量 57 样本 A/B 轨迹表");
 		md.push("");
 		md.push("| ID | 分类 | 输入摘要 | L1/L2 | 语义 top-1/margin | A 注入 (F / N) | B 注入 (F / N) | A/B | B−A | 降级 |");
 		md.push("|---|---|---|---|---|---|---|:---:|---|---|");
@@ -921,7 +992,7 @@ function main() {
 	console.log(`Verdict          : ${audit.ok ? "PASS" : "FAIL"}`);
 	if (headlineRow) {
 		console.log(
-			`Context slimming : 331 ECC system ${headlineRow.baselineSystemBytes}B -> ${headlineRow.armSystemBytes}B (-${headlineRow.systemSavedPct}%, -${headlineRow.systemSavedEstTokens} est. tok); net request -${headlineRow.requestSavedPct}%`,
+			`Context slimming : ${eccTotal} ECC system ${headlineRow.baselineSystemBytes}B -> ${headlineRow.armSystemBytes}B (-${headlineRow.systemSavedPct}%, -${headlineRow.systemSavedEstTokens} est. tok); net request -${headlineRow.requestSavedPct}%`,
 		);
 	}
 	console.log(
@@ -932,6 +1003,9 @@ function main() {
 		const sA = abReport.corpus.summaryA;
 		const sB = abReport.corpus.summaryB;
 		const bm = abReport.corpus.bMinusA;
+		console.log(
+			`Management probes: ${managementProbesPassed}/3 passed (behavior mgmt/host=${managementBehaviorPassed}/${managementScenarioNeedles.length})`,
+		);
 		console.log(
 			`A/B (57 samples) : A=${sA.totalPassed}/${sA.totalCount} (FP=${sA.falsePositiveCount}) vs B=${sB.totalPassed}/${sB.totalCount} (FP=${sB.falsePositiveCount}) | NET_GAIN=${bm.netGainCount}, EXTRA_RECALL=${bm.extraRecallCount}, NEW_FP=${bm.newFalsePositiveCount}`,
 		);

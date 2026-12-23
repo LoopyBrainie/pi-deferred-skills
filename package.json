@@ -1,6 +1,6 @@
 {
   "name": "pi-skills-defer",
-  "version": "0.1.0-alpha",
+  "version": "0.1.1-alpha",
   "description": "Deferred skill catalog for pi: keep most skills name-only in the prompt and surface their descriptions on demand via a skills_search tool.",
   "keywords": [
     "pi-package",

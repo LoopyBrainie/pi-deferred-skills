@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="stylesheet" href="../styles/theme.css" />
+    <script src="../vendor/gsap.min.js"></script>
+    <style>
+      .s2-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 28px;
+        margin-bottom: 22px;
+      }
+      .s2-tier-card {
+        padding: 22px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .s2-tier-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .s2-tier-title {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+      .s2-tier-desc {
+        font-size: 17.5px;
+        color: var(--text-secondary);
+        line-height: 1.38;
+      }
+      .s2-mode-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 15px;
+        color: var(--text-muted);
+      }
+
+      .s2-cache-card {
+        padding: 20px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .s2-cache-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .s2-turns {
+        display: grid;
+        grid-template-columns: 1fr 44px 1fr 44px 1fr;
+        align-items: center;
+        gap: 8px;
+      }
+      .s2-turn-box {
+        background: var(--bg-code);
+        border: 1px solid var(--border-subtle);
+        border-radius: 14px;
+        padding: 14px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .s2-turn-arrow {
+        text-align: center;
+        font-family: var(--font-mono);
+        font-size: 22px;
+        color: var(--emerald);
+        font-weight: 700;
+      }
+      .s2-hash {
+        font-family: var(--font-mono);
+        font-size: 15px;
+        color: var(--cyan);
+      }
+      .s2-epoch-note {
+        font-size: 17px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .s2-code-tag {
+        font-family: var(--font-mono);
+        font-size: 15px;
+        color: var(--text-primary);
+        background: rgba(148, 163, 184, 0.14);
+        padding: 3px 10px;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="s02-split"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-bg"></div>
+      <div class="scene-pad">
+        <header class="scene-header" id="s2-header">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span>01 / TWO-TIER CATALOG &amp; PREFIX CACHE</span>
+          </div>
+          <h2 class="scene-title">Split the Catalog. Keep Prefix Cache Warm.</h2>
+          <p class="scene-subtitle">
+            Active skills keep full descriptions; the rest stay name-and-location only — no pi fork required.
+          </p>
+        </header>
+
+        <!-- Beat 1: Side-by-side XML catalog split -->
+        <div class="s2-grid" data-beat="tiers">
+          <article class="card card-cyan s2-tier-card" id="s2-left">
+            <div class="s2-tier-head">
+              <div>
+                <div class="s2-tier-title">Default Tier (8 Slots)</div>
+                <div class="s2-tier-desc">Rendered natively by pi, byte-identical to that subset</div>
+              </div>
+              <span class="badge badge-cyan">FULL DESC</span>
+            </div>
+            <div class="code-block" style="font-size: 16px; line-height: 1.46; padding: 14px 18px;"><span class="xml-tag">&lt;skills&gt;</span>
+<span class="xml-dim">  &lt;available_skills&gt;</span>
+    <span class="xml-tag">&lt;skill&gt;</span>
+      <span class="xml-tag">&lt;name&gt;</span><span class="xml-val">pdf-tools</span><span class="xml-tag">&lt;/name&gt;</span>
+      <span class="xml-tag">&lt;description&gt;</span><span class="xml-val">Extract text and tables</span>
+        <span class="xml-val">from PDF files. ...</span><span class="xml-tag">&lt;/description&gt;</span>
+      <span class="xml-tag">&lt;location&gt;</span><span class="xml-dim">~/.pi/skills/pdf-tools/SKILL.md</span><span class="xml-tag">&lt;/location&gt;</span>
+    <span class="xml-tag">&lt;/skill&gt;</span>
+<span class="xml-dim">  &lt;/available_skills&gt;</span>
+<span class="xml-tag">&lt;/skills&gt;</span></div>
+            <div class="s2-mode-row">
+              <span>Rendered directly by pi host</span>
+              <span class="badge badge-cyan">BYTE-IDENTICAL</span>
+            </div>
+          </article>
+
+          <article class="card card-emerald s2-tier-card" id="s2-right">
+            <div class="s2-tier-head">
+              <div>
+                <div class="s2-tier-title">Deferred Tier (Everything Else)</div>
+                <div class="s2-tier-desc">Name and location only — verbose &lt;description&gt; withheld</div>
+              </div>
+              <span class="badge badge-emerald">NAME ONLY</span>
+            </div>
+            <div class="code-block" style="font-size: 16px; line-height: 1.46; padding: 14px 18px;"><span class="xml-tag-green">&lt;pi_skills_deferred&gt;</span>
+<span class="xml-dim">  &lt;available_skills&gt;</span>
+    <span class="xml-tag-green">&lt;skill&gt;</span>
+      <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">csv-tools</span><span class="xml-tag-green">&lt;/name&gt;</span>
+      <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">~/.pi/skills/csv-tools/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
+    <span class="xml-tag-green">&lt;/skill&gt;</span>
+    <span class="xml-tag-green">&lt;skill&gt;</span>
+      <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">api-design</span><span class="xml-tag-green">&lt;/name&gt;</span>
+      <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">~/.pi/skills/api-design/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
+    <span class="xml-tag-green">&lt;/skill&gt;</span>
+<span class="xml-dim">  &lt;/available_skills&gt;</span>
+<span class="xml-tag-green">&lt;/pi_skills_deferred&gt;</span></div>
+            <div class="s2-mode-row">
+              <span>Supports <strong style="color: var(--text-primary);">separate</strong> (default) &amp; <strong style="color: var(--text-primary);">takeover</strong> modes</span>
+              <span class="badge badge-emerald">FAIL-OPEN SAFE</span>
+            </div>
+          </article>
+        </div>
+
+        <!-- Beat 2: Prefix cache stability timeline -->
+        <section class="card s2-cache-card" id="s2-cache" data-beat="cache">
+          <div class="s2-cache-head">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <span style="font-size: 24px; font-weight: 700;">Prefix Cache Stability</span>
+              <span class="badge badge-emerald">0 DIFF · CACHE WARM</span>
+            </div>
+            <span class="mono" style="font-size: 16px; color: var(--text-muted);">
+              Recomputed only at epoch boundaries
+            </span>
+          </div>
+
+          <div class="s2-turns">
+            <div class="s2-turn-box" id="s2-turn-1">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-weight: 700; font-size: 20px;">Turn 1</span>
+                <span class="badge badge-cyan">WRITE CACHE</span>
+              </div>
+              <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Writes initial two-tier catalog</span>
+            </div>
+
+            <div class="s2-turn-arrow" id="s2-arr-1">→</div>
+
+            <div class="s2-turn-box" id="s2-turn-2">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-weight: 700; font-size: 20px;">Turn 2</span>
+                <span class="badge badge-emerald">CACHE HIT</span>
+              </div>
+              <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Byte-identical · zero section patch</span>
+            </div>
+
+            <div class="s2-turn-arrow" id="s2-arr-2">→</div>
+
+            <div class="s2-turn-box" id="s2-turn-3">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-weight: 700; font-size: 20px;">Turn 3</span>
+                <span class="badge badge-emerald">CACHE HIT</span>
+              </div>
+              <span class="s2-hash">sections.skills · sha: 9f4c...a21b</span>
+              <span style="font-size: 16px; color: var(--text-secondary);">Provider prefix cache stays hot</span>
+            </div>
+          </div>
+
+          <div class="s2-epoch-note">
+            <span>Epoch boundaries:</span>
+            <span class="s2-code-tag">session_start</span>
+            <span class="s2-code-tag">session_compact</span>
+            <span class="s2-code-tag">pin changes</span>
+            <span class="s2-code-tag">structural skill-set change</span>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s2-header", { opacity: 0, y: 18 });
+      gsap.set("#s2-left", { opacity: 0, x: -34 });
+      gsap.set("#s2-right", { opacity: 0, x: 34 });
+      gsap.set("#s2-cache", { opacity: 0, y: 26 });
+      gsap.set(["#s2-turn-1", "#s2-turn-2", "#s2-turn-3"], { opacity: 0, y: 14 });
+      gsap.set(["#s2-arr-1", "#s2-arr-2"], { opacity: 0, scale: 0.6 });
+
+      tl.to("#s2-header", { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 0.15);
+      tl.to("#s2-left", { opacity: 1, x: 0, duration: 0.62, ease: "power3.out" }, 0.45);
+      tl.to("#s2-right", { opacity: 1, x: 0, duration: 0.62, ease: "power3.out" }, 1.1);
+
+      // Beat 2: Cache timeline (5.2s local == 15.2s global)
+      tl.to("#s2-cache", { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 4.9);
+      tl.to("#s2-turn-1", { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 5.3);
+      tl.to("#s2-arr-1", { opacity: 1, scale: 1, duration: 0.25, ease: "back.out(2)" }, 5.75);
+      tl.to("#s2-turn-2", { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 5.95);
+      tl.to("#s2-arr-2", { opacity: 1, scale: 1, duration: 0.25, ease: "back.out(2)" }, 6.45);
+      tl.to("#s2-turn-3", { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 6.65);
+
+      // Gentle alive pulse on cache hit boxes
+      tl.to("#s2-turn-2", { y: -4, duration: 1.5, ease: "sine.inOut" }, 7.5);
+      tl.to("#s2-turn-2", { y: 0, duration: 1.5, ease: "sine.inOut" }, 9.0);
+      tl.to("#s2-turn-3", { y: -4, duration: 1.5, ease: "sine.inOut" }, 7.9);
+      tl.to("#s2-turn-3", { y: 0, duration: 1.5, ease: "sine.inOut" }, 9.4);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s02-split"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

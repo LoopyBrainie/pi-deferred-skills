@@ -692,7 +692,7 @@ async function tracePrompt({
 function createStubRunner(captureDir) {
 	const stub = startStubServer(captureDir);
 
-	async function runPi({ label, prompt, provider, model }) {
+	async function runPi({ label, prompt, provider, model, expectRequest = true }) {
 		runSequence += 1;
 		const runId = `ab${String(runSequence).padStart(2, "0")}-${slug(label)}`;
 		writeModels(runId, stub.port);
@@ -735,7 +735,15 @@ function createStubRunner(captureDir) {
 		const durationMs = round(hrMs() - started, 2);
 		assert.equal(timedOut, false, `${runId} timed out`);
 		assert.equal(exitCode, 0, `${runId} exited ${exitCode}\nstderr:\n${stderr}`);
-		assert.ok(run.requests.length >= 1, `${runId} sent no requests`);
+		if (expectRequest) {
+			assert.ok(run.requests.length >= 1, `${runId} sent no requests`);
+		} else {
+			assert.equal(
+				run.requests.length,
+				0,
+				`${runId} expected 0 LLM requests, got ${run.requests.length}`,
+			);
+		}
 		return {
 			runId,
 			durationMs,
@@ -1006,7 +1014,7 @@ async function main() {
 		}
 
 		// ------------------------------------------------------------------
-		// B. Render Mode Snapshot: takeover (331 skills, openai-completions)
+		// B. Render Mode Snapshot: takeover (full ECC skills, openai-completions)
 		// ------------------------------------------------------------------
 		console.log("[release-ab] Stage B: takeover render-mode snapshot...");
 		prepareCase({
@@ -1384,6 +1392,283 @@ async function main() {
 			),
 		};
 
+		// ------------------------------------------------------------------
+		// F. Management Commands Release Probes (Full ECC Scale)
+		// ------------------------------------------------------------------
+		console.log("[release-ab] Stage F: management command probes (/skills setting & /skills reset)...");
+		const mgmtConfigPath = join(AGENT, "pi-skills-defer", "config.json");
+		const mgmtDataPath = join(AGENT, "pi-skills-defer", "data.json");
+
+		// F1: enabled:false escape hatch, unknown-key preservation, cross-field clamp & wire activation
+		prepareCase({
+			skills,
+			plugin: true,
+			config: {
+				version: 1,
+				enabled: false,
+				newSkillDefaultPin: "auto",
+				semanticEnabled: false,
+				customNote: "keep-me",
+			},
+			data: store,
+		});
+		const f1List = await runPi({
+			label: "mgmt-setting-list-disabled",
+			prompt: "/skills setting",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f1SettingLines = f1List.stderr
+			.split(/\r?\n/)
+			.filter((line) => /^[a-zA-Z]+ = /.test(line));
+		const f1ListOk =
+			f1List.stdout === "" &&
+			f1List.stderr.includes("Unknown config.json keys are ignored: customNote.") &&
+			f1SettingLines.length === 14 &&
+			f1SettingLines.includes("enabled = false") &&
+			f1SettingLines.includes("newSkillDefaultPin = auto") &&
+			f1SettingLines.includes("defaultSkillCount = 8") &&
+			f1SettingLines.includes("maxSearchResults = 3") &&
+			f1SettingLines.includes("maxSearchResultsHardLimit = 8") &&
+			f1SettingLines.includes("semanticEnabled = false") &&
+			f1SettingLines.includes("modelDir = (default)");
+
+		const f1BlockedReset = await runPi({
+			label: "mgmt-reset-blocked-disabled",
+			prompt: "/skills reset deferred",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f1DataAfterBlockedReset = JSON.parse(readFileSync(mgmtDataPath, "utf8"));
+		const f1BlockedResetOk =
+			f1BlockedReset.stdout === "" &&
+			f1BlockedReset.stderr.trim() === "pi-skills-defer is disabled in its configuration." &&
+			visibleSkills.every((skill) => f1DataAfterBlockedReset.pins?.[skill.name]?.tier === "auto");
+
+		const f1Enable = await runPi({
+			label: "mgmt-setting-enable",
+			prompt: "/skills setting enabled true",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f1Count = await runPi({
+			label: "mgmt-setting-default-count",
+			prompt: "/skills setting defaultSkillCount 4",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f1Clamp = await runPi({
+			label: "mgmt-setting-hard-limit-clamp",
+			prompt: "/skills setting maxSearchResultsHardLimit 2",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f1ConfigAfter = JSON.parse(readFileSync(mgmtConfigPath, "utf8"));
+		const f1WritesOk =
+			f1Enable.stdout === "" &&
+			f1Enable.stderr.includes("enabled set to true. Run /reload to apply the changes.") &&
+			f1Count.stdout === "" &&
+			f1Count.stderr.includes("defaultSkillCount set to 4. Run /reload to apply the changes.") &&
+			f1Clamp.stdout === "" &&
+			f1Clamp.stderr.includes(
+				"maxSearchResultsHardLimit set to 2; maxSearchResults clamped to 2. Run /reload to apply the changes.",
+			) &&
+			f1ConfigAfter.enabled === true &&
+			f1ConfigAfter.defaultSkillCount === 4 &&
+			f1ConfigAfter.maxSearchResultsHardLimit === 2 &&
+			f1ConfigAfter.maxSearchResults === 2 &&
+			f1ConfigAfter.customNote === "keep-me";
+
+		const f1WireRun = await runPi({
+			label: "mgmt-setting-post-reload-wire",
+			prompt: "hello",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: true,
+		});
+		const f1WireSystem = requestSystem(f1WireRun.requests[0].json);
+		const f1WireDefault = parseSkillNames(extractTagBlock(f1WireSystem, "skills")).length;
+		const f1WireDeferred = parseSkillNames(
+			extractTagBlock(f1WireSystem, "pi_skills_deferred"),
+		).length;
+		const f1WireOk = f1WireDefault === 4 && f1WireDeferred === visibleSkills.length - 4;
+		const f1StdoutEmpty =
+			f1List.stdout === "" &&
+			f1BlockedReset.stdout === "" &&
+			f1Enable.stdout === "" &&
+			f1Count.stdout === "" &&
+			f1Clamp.stdout === "";
+		const settingDisabledEscapeAndWire = {
+			id: "setting-disabled-escape-and-wire",
+			listLines: f1SettingLines.length,
+			unknownKeyPreserved: f1ConfigAfter.customNote === "keep-me",
+			blockedResetClean: f1BlockedResetOk,
+			clampedMaxSearchResults: f1ConfigAfter.maxSearchResults,
+			wireDefaultCount: f1WireDefault,
+			wireDeferredCount: f1WireDeferred,
+			expectedDeferredCount: visibleSkills.length - 4,
+			cliStdoutEmpty: f1StdoutEmpty,
+			pass: f1ListOk && f1BlockedResetOk && f1WritesOk && f1WireOk,
+		};
+
+		// F2: corrupt config.json fail-fast without overwriting disk file
+		prepareCase({
+			skills,
+			plugin: true,
+			config: ARMS["treatment-a"].config,
+			data: store,
+		});
+		writeFileSync(mgmtConfigPath, "{ not json", "utf8");
+		const f2Run = await runPi({
+			label: "mgmt-setting-corrupt-fail-fast",
+			prompt: "/skills setting",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f2DiskRaw = readFileSync(mgmtConfigPath, "utf8");
+		const settingCorruptConfigFailFast = {
+			id: "setting-corrupt-config-fail-fast",
+			cliStdoutEmpty: f2Run.stdout === "",
+			hasJsonError: /config\.json is not valid JSON:/.test(f2Run.stderr),
+			hasRepairGuidance: f2Run.stderr.includes(
+				"Fix or remove config.json, run /reload, and retry /skills.",
+			),
+			suppressedDefaults: !f2Run.stderr.includes("enabled ="),
+			fileUnchanged: f2DiskRaw === "{ not json",
+			pass:
+				f2Run.stdout === "" &&
+				/config\.json is not valid JSON:/.test(f2Run.stderr) &&
+				f2Run.stderr.includes("Fix or remove config.json, run /reload, and retry /skills.") &&
+				!f2Run.stderr.includes("enabled =") &&
+				f2DiskRaw === "{ not json",
+		};
+
+		// F3: full ECC batch reset preserving historical pin & usage + overflow warning + wire verification
+		const historicalKey = "__historical_removed_skill__";
+		const usageTarget = visibleSkills.some((s) => s.name === "exa-search")
+			? "exa-search"
+			: visibleSkills[0].name;
+		const resetStore = deterministicStore(skills);
+		resetStore.pins[historicalKey] = { tier: "default", updatedAtMs: 42 };
+		resetStore.usage[usageTarget] = { useCount: 7, lastUsedAtMs: 1000, firstSeenAtMs: 1 };
+		prepareCase({
+			skills,
+			plugin: true,
+			config: ARMS["treatment-a"].config,
+			data: resetStore,
+		});
+
+		const f3DeferRun = await runPi({
+			label: "mgmt-reset-all-deferred",
+			prompt: "/skills reset deferred",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f3DataDeferred = JSON.parse(readFileSync(mgmtDataPath, "utf8"));
+		const f3DeferredOk =
+			f3DeferRun.stdout === "" &&
+			f3DeferRun.stderr.trim() === `All ${visibleSkills.length} visible skills pinned to deferred.` &&
+			visibleSkills.every((skill) => f3DataDeferred.pins?.[skill.name]?.tier === "deferred") &&
+			f3DataDeferred.pins?.[historicalKey]?.tier === "default" &&
+			f3DataDeferred.pins?.[historicalKey]?.updatedAtMs === 42 &&
+			f3DataDeferred.usage?.[usageTarget]?.useCount === 7;
+
+		const f3WireDeferredRun = await runPi({
+			label: "mgmt-reset-deferred-wire",
+			prompt: "hello",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: true,
+		});
+		const f3WireDeferredSys = requestSystem(f3WireDeferredRun.requests[0].json);
+		const f3WireDeferredSkillsBlock = extractTagBlock(f3WireDeferredSys, "skills");
+		const f3WireDeferredCount = parseSkillNames(
+			extractTagBlock(f3WireDeferredSys, "pi_skills_deferred"),
+		).length;
+		const allDeferredSystemBytes = Buffer.byteLength(f3WireDeferredSys, "utf8");
+		const f3WireDeferredOk =
+			f3WireDeferredSkillsBlock === undefined && f3WireDeferredCount === visibleSkills.length;
+
+		const f3DefaultRun = await runPi({
+			label: "mgmt-reset-all-default",
+			prompt: "/skills reset default",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: false,
+		});
+		const f3DataDefault = JSON.parse(readFileSync(mgmtDataPath, "utf8"));
+		const expectedOverflow = `With ${visibleSkills.length} default-pinned skills, defaultSkillCount (8) leaves no slots for auto skills; all explicit default pins are kept.`;
+		const f3DefaultOk =
+			f3DefaultRun.stdout === "" &&
+			f3DefaultRun.stderr.includes(expectedOverflow) &&
+			f3DefaultRun.stderr.includes(`All ${visibleSkills.length} visible skills pinned to default.`) &&
+			visibleSkills.every((skill) => f3DataDefault.pins?.[skill.name]?.tier === "default") &&
+			f3DataDefault.pins?.[historicalKey]?.tier === "default" &&
+			f3DataDefault.pins?.[historicalKey]?.updatedAtMs === 42 &&
+			f3DataDefault.usage?.[usageTarget]?.useCount === 7;
+
+		const f3WireDefaultRun = await runPi({
+			label: "mgmt-reset-default-wire",
+			prompt: "hello",
+			provider: "stub",
+			model: "stub-model-compat",
+			expectRequest: true,
+		});
+		const f3WireDefaultSys = requestSystem(f3WireDefaultRun.requests[0].json);
+		const f3WireDefaultCount = parseSkillNames(extractTagBlock(f3WireDefaultSys, "skills")).length;
+		const f3WireDefaultDeferredBlock = extractTagBlock(f3WireDefaultSys, "pi_skills_deferred");
+		const f3WireDefaultOk =
+			f3WireDefaultCount === visibleSkills.length && f3WireDefaultDeferredBlock === undefined;
+
+		const resetFullEccBatchAndWire = {
+			id: "reset-full-ecc-batch-and-wire",
+			visibleCount: visibleSkills.length,
+			usageTarget,
+			resetDeferredMs: f3DeferRun.durationMs,
+			resetDefaultMs: f3DefaultRun.durationMs,
+			allDeferredSystemBytes,
+			wireDeferredCount: f3WireDeferredCount,
+			wireDefaultCount: f3WireDefaultCount,
+			historicalPinPreserved:
+				f3DataDeferred.pins?.[historicalKey]?.tier === "default" &&
+				f3DataDeferred.pins?.[historicalKey]?.updatedAtMs === 42 &&
+				f3DataDefault.pins?.[historicalKey]?.tier === "default" &&
+				f3DataDefault.pins?.[historicalKey]?.updatedAtMs === 42,
+			usagePreserved:
+				f3DataDeferred.usage?.[usageTarget]?.useCount === 7 &&
+				f3DataDefault.usage?.[usageTarget]?.useCount === 7,
+			overflowWarningEmitted: f3DefaultRun.stderr.includes(expectedOverflow),
+			cliStdoutEmpty: f3DeferRun.stdout === "" && f3DefaultRun.stdout === "",
+			pass: f3DeferredOk && f3WireDeferredOk && f3DefaultOk && f3WireDefaultOk,
+		};
+
+		const managementProbes = {
+			settingDisabledEscapeAndWire,
+			settingCorruptConfigFailFast,
+			resetFullEccBatchAndWire,
+		};
+		const managementPassed =
+			settingDisabledEscapeAndWire.pass &&
+			settingCorruptConfigFailFast.pass &&
+			resetFullEccBatchAndWire.pass;
+
+		console.log(
+			`  - setting-disabled-escape-and-wire: pass=${settingDisabledEscapeAndWire.pass} (wire=${f1WireDefault}/${f1WireDeferred})`,
+		);
+		console.log(
+			`  - setting-corrupt-config-fail-fast: pass=${settingCorruptConfigFailFast.pass}`,
+		);
+		console.log(
+			`  - reset-full-ecc-batch-and-wire: pass=${resetFullEccBatchAndWire.pass} (defer=${f3DeferRun.durationMs}ms, default=${f3DefaultRun.durationMs}ms, allDeferredSys=${allDeferredSystemBytes}B)`,
+		);
+
 		const allByteIdentical = Object.values(byteIdentity).every((b) => b.byteIdentical);
 		const allWireCountsMatch = Object.values(byteIdentity).every(
 			(b) => b.wireCountMatchesDiscovered,
@@ -1400,7 +1685,8 @@ async function main() {
 				allWireCountsMatch &&
 				allWireMatch &&
 				treatmentBPassed &&
-				degradePassed,
+				degradePassed &&
+				managementPassed,
 			checkedAt: new Date().toISOString(),
 			piVersion,
 			packageDir: PACKAGE_DIR,
@@ -1447,6 +1733,7 @@ async function main() {
 				invalidModelDir: invalidDirProbe,
 				syntheticLoadTimeout: loadTimeoutProbe,
 			},
+			managementProbes,
 			corpus: {
 				summaryA,
 				summaryB,
@@ -1459,6 +1746,7 @@ async function main() {
 				allWireMatch,
 				treatmentBPassed,
 				degradePassed,
+				managementPassed,
 			},
 		};
 

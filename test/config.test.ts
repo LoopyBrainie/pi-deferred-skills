@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_CONFIG,
 	isConfigRepairError,
+	readConfigFile,
 	resolveConfig,
-	writeNewSkillDefaultPin,
+	writeConfigFields,
 } from "../src/config.ts";
 import { writeFileAtomic } from "../src/atomic.ts";
 
@@ -130,11 +131,11 @@ describe("resolveConfig", () => {
 	});
 });
 
-describe("writeNewSkillDefaultPin", () => {
+describe("writeConfigFields", () => {
 	it("creates the file and parent directories when config.json is missing", () => {
 		const dir = tempDir();
 		const path = join(dir, "nested", "dir", "config.json");
-		writeNewSkillDefaultPin(path, "auto");
+		writeConfigFields(path, "newSkillDefaultPin", "auto");
 
 		const raw = readFileSync(path, "utf-8");
 		expect(raw).toBe(`${JSON.stringify({ version: 1, newSkillDefaultPin: "auto" }, null, 2)}\n`);
@@ -154,7 +155,7 @@ describe("writeNewSkillDefaultPin", () => {
 			}),
 		);
 
-		writeNewSkillDefaultPin(path, "deferred");
+		writeConfigFields(path, "newSkillDefaultPin", "deferred");
 
 		const written = JSON.parse(readFileSync(path, "utf-8"));
 		expect(written).toEqual({
@@ -182,7 +183,7 @@ describe("writeNewSkillDefaultPin", () => {
 			}),
 		);
 
-		writeNewSkillDefaultPin(path, "default");
+		writeConfigFields(path, "newSkillDefaultPin", "default");
 
 		expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
 			version: 1,
@@ -201,7 +202,7 @@ describe("writeNewSkillDefaultPin", () => {
 		const corrupt = "{ not json";
 		writeFileSync(path, corrupt);
 
-		expect(() => writeNewSkillDefaultPin(path, "auto")).toThrow(
+		expect(() => writeConfigFields(path, "newSkillDefaultPin", "auto")).toThrow(
 			/^config\.json is not valid JSON: /,
 		);
 		expect(readFileSync(path, "utf-8")).toBe(corrupt);
@@ -216,7 +217,7 @@ describe("writeNewSkillDefaultPin", () => {
 
 			let error: unknown;
 			try {
-				writeNewSkillDefaultPin(path, "auto");
+				writeConfigFields(path, "newSkillDefaultPin", "auto");
 			} catch (caught) {
 				error = caught;
 			}
@@ -235,7 +236,7 @@ describe("writeNewSkillDefaultPin", () => {
 
 		let error: unknown;
 		try {
-			writeNewSkillDefaultPin(path, "auto");
+			writeConfigFields(path, "newSkillDefaultPin", "auto");
 		} catch (caught) {
 			error = caught;
 		}
@@ -247,7 +248,7 @@ describe("writeNewSkillDefaultPin", () => {
 	it("reports a read error other than ENOENT", () => {
 		// Reading a directory as a file fails with EISDIR.
 		const directoryPath = tempDir();
-		expect(() => writeNewSkillDefaultPin(directoryPath, "auto")).toThrow(
+		expect(() => writeConfigFields(directoryPath, "newSkillDefaultPin", "auto")).toThrow(
 			/^Could not read config\.json: /,
 		);
 	});
@@ -261,7 +262,7 @@ describe("writeNewSkillDefaultPin", () => {
 		try {
 			let error: unknown;
 			try {
-				writeNewSkillDefaultPin(path, "auto");
+				writeConfigFields(path, "newSkillDefaultPin", "auto");
 			} catch (caught) {
 				error = caught;
 			}
@@ -274,13 +275,121 @@ describe("writeNewSkillDefaultPin", () => {
 		expect(readdirSync(dir)).toEqual(["config.json"]);
 	});
 
-	it("throws the internal error for an invalid value", () => {
+	it("throws internal errors for invalid keys and values", () => {
 		const dir = tempDir();
 		const path = join(dir, "config.json");
-		expect(() => writeNewSkillDefaultPin(path, "bogus" as never)).toThrow(
+		expect(() => writeConfigFields(path, "newSkillDefaultPin", "bogus" as never)).toThrow(
 			"Internal error: Invalid newSkillDefaultPin value: bogus.",
 		);
+		expect(() => writeConfigFields(path, "version" as never, 1 as never)).toThrow(
+			"Internal error: Unknown setting: version.",
+		);
+		expect(() => writeConfigFields(path, "bogus" as never, 1 as never)).toThrow(
+			"Internal error: Unknown setting: bogus.",
+		);
+		expect(() => writeConfigFields(path, "defaultSkillCount", undefined as never)).toThrow(
+			"Internal error: Invalid defaultSkillCount value: undefined.",
+		);
+		expect(() => writeConfigFields(path, "defaultSkillCount", -1)).toThrow(
+			"Internal error: Invalid defaultSkillCount value: -1.",
+		);
+		expect(() => writeConfigFields(path, "newSkillDefaultPin", null)).toThrow(
+			"Internal error: Invalid newSkillDefaultPin value: null.",
+		);
 		expect(existsSync(path)).toBe(false);
+	});
+
+	it("plans against the latest disk state and clamps the coupled search limit", () => {
+		const dir = tempDir();
+		const path = join(dir, "config.json");
+		writeFileSync(
+			path,
+			JSON.stringify({ version: 1, maxSearchResults: 6, maxSearchResultsHardLimit: 8 }),
+		);
+
+		const result = writeConfigFields(path, "maxSearchResultsHardLimit", 4);
+
+		expect(result.changedKeys).toEqual(["maxSearchResultsHardLimit", "maxSearchResults"]);
+		expect(result.updates).toEqual({ maxSearchResultsHardLimit: 4, maxSearchResults: 4 });
+		expect(result.config.maxSearchResultsHardLimit).toBe(4);
+		expect(result.config.maxSearchResults).toBe(4);
+		expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
+			version: 1,
+			maxSearchResults: 4,
+			maxSearchResultsHardLimit: 4,
+		});
+
+		expect(() => writeConfigFields(path, "maxSearchResults", 5)).toThrow(
+			'Invalid value "5" for maxSearchResults. Must be <= maxSearchResultsHardLimit (4).',
+		);
+		expect(JSON.parse(readFileSync(path, "utf-8")).maxSearchResults).toBe(4);
+	});
+
+	it("re-plans against disk state instead of trusting a stale caller snapshot", () => {
+		const dir = tempDir();
+		const path = join(dir, "config.json");
+		writeFileSync(path, JSON.stringify({ version: 1, defaultSkillCount: 3 }));
+
+		const result = writeConfigFields(path, "defaultSkillCount", 5);
+
+		expect(result.config.defaultSkillCount).toBe(5);
+		expect(result.updates).toEqual({ defaultSkillCount: 5 });
+		expect(JSON.parse(readFileSync(path, "utf-8")).defaultSkillCount).toBe(5);
+	});
+});
+
+describe("readConfigFile", () => {
+	it("returns defaults with status missing when the file does not exist", () => {
+		const dir = tempDir();
+		const view = readConfigFile(join(dir, "config.json"));
+		expect(view).toEqual({ status: "missing", config: DEFAULT_CONFIG });
+	});
+
+	it("returns a resolved config and warnings for unknown or normalized fields", () => {
+		const dir = tempDir();
+		const path = join(dir, "config.json");
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 1,
+				defaultSkillCount: 2.7,
+				newSkillDefaultPin: "bogus",
+				somethingElse: true,
+			}),
+		);
+
+		const view = readConfigFile(path);
+		expect(view.status).toBe("ok");
+		if (view.status === "error") throw new Error("unexpected error view");
+		expect(view.config.defaultSkillCount).toBe(2);
+		expect(view.config.newSkillDefaultPin).toBeNull();
+		expect(view.warnings?.length).toBe(2);
+		expect(view.warnings?.join(" ")).toContain("somethingElse");
+		expect(view.warnings?.join(" ")).toContain("defaultSkillCount");
+		expect(view.warnings?.join(" ")).toContain("newSkillDefaultPin");
+	});
+
+	it("returns repair errors for corrupt JSON, non-objects and foreign versions", () => {
+		for (const payload of ["{ not json", "[]", JSON.stringify({ version: 2 })]) {
+			const dir = tempDir();
+			const path = join(dir, "config.json");
+			writeFileSync(path, payload);
+
+			const view = readConfigFile(path);
+			expect(view.status).toBe("error");
+			if (view.status !== "error") throw new Error("expected error view");
+			expect(view.repair).toBe(true);
+			expect("config" in view).toBe(false);
+		}
+	});
+
+	it("returns a non-repair error for permission or IO failures", () => {
+		const directoryPath = tempDir();
+		const view = readConfigFile(directoryPath);
+		expect(view.status).toBe("error");
+		if (view.status !== "error") throw new Error("expected error view");
+		expect(view.repair).toBe(false);
+		expect(view.error).toMatch(/^Could not read config\.json: /);
 	});
 });
 

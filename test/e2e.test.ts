@@ -252,11 +252,20 @@ async function runSkillsCommandDetailed(
 	harnessValue: Harness,
 	args: string,
 	skills = harnessValue.skills,
-	options: { selects?: Array<string | undefined>; mode?: string } = {},
+	options: {
+		selects?: Array<string | undefined>;
+		inputs?: Array<string | undefined>;
+		confirms?: boolean[];
+		mode?: string;
+	} = {},
 ) {
 	const notifications: Array<{ message: string; level?: string }> = [];
 	const selectCalls: Array<{ title: string; options: string[] }> = [];
+	const inputCalls: Array<{ title: string; placeholder: string | undefined }> = [];
+	const confirmCalls: Array<{ title: string; message: string }> = [];
 	const selectQueue = [...(options.selects ?? [])];
+	const inputQueue = [...(options.inputs ?? [])];
+	const confirmQueue = [...(options.confirms ?? [])];
 	let customCalls = 0;
 	const command = harnessValue.runner.getRegisteredCommands().find((entry) => entry.name === "skills");
 	expect(command).toBeDefined();
@@ -269,7 +278,14 @@ async function runSkillsCommandDetailed(
 				selectCalls.push({ title, options: opts });
 				return selectQueue.shift();
 			},
-			input: async () => undefined,
+			input: async (title: string, placeholder?: string) => {
+				inputCalls.push({ title, placeholder });
+				return inputQueue.shift();
+			},
+			confirm: async (title: string, message: string) => {
+				confirmCalls.push({ title, message });
+				return confirmQueue.shift() ?? true;
+			},
 			custom: async () => {
 				customCalls += 1;
 				return undefined;
@@ -281,6 +297,8 @@ async function runSkillsCommandDetailed(
 		notifications,
 		messages: notifications.map((entry) => entry.message),
 		selectCalls,
+		inputCalls,
+		confirmCalls,
 		getCustomCalls: () => customCalls,
 	};
 }
@@ -349,7 +367,7 @@ describe("e2e: the package loads through pi's own extension loader", () => {
 		const command = runner.getRegisteredCommands().find((entry) => entry.name === "skills");
 		expect(command).toBeDefined();
 		expect(command?.description).toBe(
-			"Inspect the skill catalog, pin skills to default, auto, or deferred, and set the default pin for new skills",
+			"Inspect the skill catalog, pin or reset skills, and edit pi-skills-defer settings.",
 		);
 	});
 
@@ -762,7 +780,7 @@ describe("e2e: passthrough when the catalog is not ready", () => {
 		const { notifications } = await runSkillsCommandDetailed(value, "setting auto");
 		expect(notifications).toEqual([
 			{
-				message: "Default pin for new skills set to auto. Run /reload to apply the setting.",
+				message: "newSkillDefaultPin set to auto. Run /reload to apply the changes.",
 				level: "info",
 			},
 		]);
@@ -1719,6 +1737,141 @@ describe("e2e: semantic trigger pipeline", () => {
 		} finally {
 			errorSpy.mockRestore();
 		}
+	});
+});
+
+describe("e2e: setting and reset commands", () => {
+	it("writes a config field and applies it after /reload", async () => {
+		const value = await harness({ defaultSkillCount: 3 });
+		const before = await runBeforeAgentStart(value);
+		expect(before.systemPromptOptions.skills.map((skill) => skill.name)).toEqual([
+			"alpha",
+			"beta",
+			"gamma",
+		]);
+		expect(before.systemPromptOptions.sections).toEqual({});
+
+		const { notifications } = await runSkillsCommandDetailed(
+			value,
+			"setting defaultSkillCount 0",
+		);
+		expect(notifications).toEqual([
+			{
+				message: "defaultSkillCount set to 0. Run /reload to apply the changes.",
+				level: "info",
+			},
+		]);
+		expect(readConfig(value).defaultSkillCount).toBe(0);
+
+		const still = await runBeforeAgentStart(value);
+		expect(still.systemPromptOptions.skills.map((skill) => skill.name)).toEqual([
+			"alpha",
+			"beta",
+			"gamma",
+		]);
+		expect(still.systemPromptOptions.sections).toEqual({});
+
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
+		const applied = await runBeforeAgentStart({
+			runner: reloadedRunner,
+			skills: value.skills,
+			agentDir: value.agentDir,
+			sessionManager: value.sessionManager,
+		});
+		expect(applied.systemPromptOptions.skills).toEqual([]);
+		expect(applied.systemPromptOptions.sections.pi_skills_deferred).toContain(
+			"<name>alpha</name>",
+		);
+	});
+
+	it("fails fast when config.json is corrupt", async () => {
+		const value = await harness();
+		writeFileSync(
+			join(value.agentDir, "pi-skills-defer", "config.json"),
+			"{ not json",
+		);
+
+		const result = await runSkillsCommandDetailed(value, "setting");
+		expect(result.selectCalls).toEqual([]);
+		expect(result.notifications).toHaveLength(2);
+		expect(result.notifications[0]?.level).toBe("error");
+		expect(result.notifications[0]?.message).toMatch(/^config\.json is not valid JSON: /);
+		expect(result.notifications[1]).toEqual({
+			message: "Fix or remove config.json, run /reload, and retry /skills.",
+			level: "warning",
+		});
+		expect(result.messages.join("\n")).not.toContain("enabled =");
+	});
+
+	it("resets only visible skills, preserves hidden pins and usage, and applies after /reload", async () => {
+		const store = {
+			version: 1,
+			usage: {
+				alpha: { useCount: 2, lastUsedAtMs: 1, firstSeenAtMs: 1 },
+			},
+			pins: {
+				alpha: { tier: "auto", updatedAtMs: 1 },
+				beta: { tier: "auto", updatedAtMs: 1 },
+				gamma: { tier: "auto", updatedAtMs: 1 },
+				hidden: { tier: "default", updatedAtMs: 1 },
+			},
+		};
+		const value = await harness({ defaultSkillCount: 1, store });
+
+		const result = await runSkillsCommandDetailed(value, "reset deferred");
+		expect(result.notifications).toEqual([
+			{ message: "All 3 visible skills pinned to deferred.", level: "info" },
+		]);
+		const data = readStore(value);
+		expect(data.pins.alpha?.tier).toBe("deferred");
+		expect(data.pins.beta?.tier).toBe("deferred");
+		expect(data.pins.gamma?.tier).toBe("deferred");
+		expect(data.pins.hidden?.tier).toBe("default");
+		expect(data.usage.alpha?.useCount).toBe(2);
+
+		const reloadedRunner = await loadRunner(value.agentDir, {
+			sessionManager: value.sessionManager,
+		});
+		const applied = await runBeforeAgentStart({
+			runner: reloadedRunner,
+			skills: value.skills,
+			agentDir: value.agentDir,
+			sessionManager: value.sessionManager,
+		});
+		expect(applied.systemPromptOptions.skills).toEqual([]);
+		expect(applied.systemPromptOptions.sections.pi_skills_deferred).toContain(
+			"<name>beta</name>",
+		);
+	});
+
+	it("supports the interactive reset flow with select and confirm", async () => {
+		const value = await harness({ defaultSkillCount: 1 });
+		const declined = await runSkillsCommandDetailed(value, "reset", value.skills, {
+			selects: ["deferred"],
+			confirms: [false],
+		});
+		expect(declined.selectCalls).toEqual([
+			{
+				title: "Choose a pin for all 3 visible skills:",
+				options: ["auto", "default", "deferred"],
+			},
+		]);
+		expect(declined.confirmCalls).toEqual([
+			{ title: "Reset skills", message: 'Reset all 3 visible skills to "deferred"?' },
+		]);
+		expect(declined.notifications).toEqual([]);
+		expect(readStore(value).pins.alpha?.tier).toBe("auto");
+
+		const accepted = await runSkillsCommandDetailed(value, "reset", value.skills, {
+			selects: ["deferred"],
+			confirms: [true],
+		});
+		expect(accepted.notifications).toEqual([
+			{ message: "All 3 visible skills pinned to deferred.", level: "info" },
+		]);
+		expect(readStore(value).pins.alpha?.tier).toBe("deferred");
 	});
 });
 

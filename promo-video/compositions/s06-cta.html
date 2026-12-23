@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="stylesheet" href="../styles/theme.css" />
+    <script src="../vendor/gsap.min.js"></script>
+    <style>
+      .s6-wrap {
+        position: absolute;
+        inset: 0;
+        padding: 80px 120px 84px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 38px;
+      }
+      .s6-heading {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .s6-title {
+        font-size: 60px;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        color: var(--text-primary);
+      }
+      .s6-terminal {
+        width: 1180px;
+        overflow: hidden;
+        padding: 0;
+      }
+      .s6-term-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 26px;
+        background: #0d1420;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .s6-dots {
+        display: flex;
+        gap: 9px;
+      }
+      .s6-dot {
+        width: 13px;
+        height: 13px;
+        border-radius: 999px;
+      }
+      .s6-term-body {
+        padding: 32px 38px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .s6-cmd {
+        font-family: var(--font-mono);
+        font-size: 27px;
+        line-height: 1.45;
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+      }
+      .s6-prompt {
+        color: var(--emerald);
+        font-weight: 700;
+      }
+      .s6-comment {
+        color: var(--text-muted);
+        font-size: 20px;
+      }
+      .s6-note {
+        font-size: 18px;
+        color: var(--text-secondary);
+        text-align: center;
+      }
+      .s6-outro {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        margin-top: 8px;
+        text-align: center;
+      }
+      .s6-brand {
+        font-family: var(--font-mono);
+        font-size: 54px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+      }
+      .s6-tagline {
+        font-size: 22px;
+        color: var(--text-secondary);
+      }
+      .s6-meta {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="s06-cta"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-bg"></div>
+      <div class="s6-wrap">
+        <div class="s6-heading" id="s6-heading">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span>05 / QUICK START</span>
+          </div>
+          <h2 class="s6-title">Reclaim Your Context Budget in 3 Steps</h2>
+        </div>
+
+        <!-- Beat 1: Install Terminal -->
+        <section class="card card-cyan s6-terminal" id="s6-terminal" data-beat="install">
+          <div class="s6-term-bar">
+            <div class="s6-dots">
+              <span class="s6-dot" style="background: #fb7185;"></span>
+              <span class="s6-dot" style="background: #fbbf24;"></span>
+              <span class="s6-dot" style="background: #34d399;"></span>
+            </div>
+            <span class="mono" style="font-size: 16px; color: var(--text-muted);">pi coding agent · install</span>
+          </div>
+          <div class="s6-term-body">
+            <div class="s6-cmd" id="s6-cmd-1">
+              <span class="s6-prompt">$</span>
+              <span style="color: var(--text-primary);">pi install <span style="color: var(--cyan);">npm:pi-skills-defer@alpha</span></span>
+            </div>
+            <div class="s6-cmd" id="s6-cmd-2">
+              <span class="s6-prompt">$</span>
+              <span style="color: var(--text-primary);">/skills</span>
+              <span class="s6-comment"># Guided setup for default pin policy</span>
+            </div>
+            <div class="s6-cmd" id="s6-cmd-3">
+              <span class="s6-prompt">$</span>
+              <span style="color: var(--text-primary);">/reload</span>
+              <span class="s6-comment"># Activate immediately and slim the prompt</span>
+            </div>
+          </div>
+        </section>
+
+        <p class="s6-note" id="s6-note">
+          Ships optional offline model <span class="mono" style="color: var(--emerald);">pi-skills-defer-model</span> (MIT) · set <span class="mono" style="color: var(--amber);">semanticEnabled: false</span> for lexical-only mode
+        </p>
+
+        <!-- Beat 2: Final Brand Lockup -->
+        <footer class="s6-outro" id="s6-outro" data-beat="outro">
+          <div class="s6-brand">
+            pi-<span style="color: var(--cyan);">skills</span>-<span style="color: var(--emerald);">defer</span>
+          </div>
+          <div class="s6-tagline">
+            Keep most of your pi skills out of the system prompt until they matter.
+          </div>
+          <div class="s6-meta">
+            <span class="badge badge-cyan">github.com/LoopyBrainie/pi-deferred-skills</span>
+            <span class="badge badge-emerald">MIT License</span>
+            <span class="badge badge-slate">v0.1.0-alpha</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s6-heading", { opacity: 0, y: 20 });
+      gsap.set("#s6-terminal", { opacity: 0, y: 24, scale: 0.97 });
+      gsap.set(["#s6-cmd-1", "#s6-cmd-2", "#s6-cmd-3"], { opacity: 0, x: -20 });
+      gsap.set("#s6-note", { opacity: 0, y: 12 });
+      gsap.set("#s6-outro", { opacity: 0, y: 22 });
+
+      tl.to("#s6-heading", { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 0.15);
+      tl.to("#s6-terminal", { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "power3.out" }, 0.45);
+      tl.to("#s6-cmd-1", { opacity: 1, x: 0, duration: 0.42, ease: "power2.out" }, 0.8);
+      tl.to("#s6-cmd-2", { opacity: 1, x: 0, duration: 0.42, ease: "power2.out" }, 1.8);
+      tl.to("#s6-cmd-3", { opacity: 1, x: 0, duration: 0.42, ease: "power2.out" }, 2.8);
+      tl.to("#s6-note", { opacity: 1, y: 0, duration: 0.48, ease: "power2.out" }, 3.5);
+
+      // Beat 2: Final brand lockup (5.4s local == 61.4s global)
+      tl.to("#s6-outro", { opacity: 1, y: 0, duration: 0.72, ease: "power3.out" }, 5.4);
+      tl.to("#s6-outro", { y: -6, duration: 2.8, ease: "sine.inOut" }, 6.3);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s06-cta"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

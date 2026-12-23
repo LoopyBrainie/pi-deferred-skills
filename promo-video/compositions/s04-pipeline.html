@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="stylesheet" href="../styles/theme.css" />
+    <script src="../vendor/gsap.min.js"></script>
+    <style>
+      .s4-layout {
+        display: grid;
+        grid-template-columns: 350px 52px 470px 52px 1fr;
+        align-items: center;
+        gap: 0;
+        flex: 1;
+        margin-bottom: 24px;
+      }
+      .s4-prompt-card {
+        padding: 26px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .s4-prompt-bubble {
+        background: var(--bg-code);
+        border: 1px solid var(--cyan-border);
+        border-radius: 16px;
+        padding: 20px 20px;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.48;
+        color: var(--text-primary);
+      }
+      .s4-clause-chip {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        color: var(--text-secondary);
+        background: rgba(148, 163, 184, 0.1);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 8px;
+        padding: 7px 12px;
+      }
+      .s4-connector {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 360px;
+      }
+      .s4-lanes {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .s4-lane {
+        padding: 20px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .s4-lane-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .s4-lane-title {
+        font-size: 21px;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+      .s4-lane-desc {
+        font-size: 16px;
+        color: var(--text-secondary);
+        line-height: 1.42;
+      }
+      .s4-output-card {
+        padding: 24px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .s4-dedupe-row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .s4-companion {
+        padding: 18px 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .s4-tool-call {
+        font-family: var(--font-mono);
+        font-size: 17px;
+        color: var(--cyan);
+        background: var(--bg-code);
+        border: 1px solid var(--cyan-border);
+        border-radius: 10px;
+        padding: 10px 18px;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="s04-pipeline"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-bg"></div>
+      <div class="scene-pad">
+        <header class="scene-header" id="s4-header" style="margin-bottom: 24px;">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span>03 / AUTOMATIC TRIGGER PIPELINE &amp; skills_search</span>
+          </div>
+          <h2 class="scene-title">Parallel Trigger Pipeline: Auto-Push + On-Demand Search</h2>
+          <p class="scene-subtitle">
+            Every user prompt is cleaned, split, and matched lexically &amp; semantically to surface relevant skills.
+          </p>
+        </header>
+
+        <!-- Beat 1 + Beat 2 layout -->
+        <div class="s4-layout">
+          <!-- Left: User prompt -->
+          <div class="card card-cyan s4-prompt-card" id="s4-prompt" data-beat="pipeline">
+            <span class="badge badge-cyan" style="width: fit-content;">USER MESSAGE</span>
+            <div class="s4-prompt-bubble" style="font-size: 20px;">“Design a REST API<br />&amp; analyze astronomy data”</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <div class="mono" style="font-size: 14px; color: var(--text-muted);">
+                Clause split (≤ 8 clauses · ≤ 128 chars)
+              </div>
+              <div class="s4-clause-chip">1. Design a REST API</div>
+              <div class="s4-clause-chip">2. analyze astronomy data</div>
+            </div>
+          </div>
+
+          <!-- Connector 1 -->
+          <div class="s4-connector">
+            <svg viewBox="0 0 52 360" style="width: 52px; height: 360px;">
+              <path d="M 0 180 C 26 180, 26 62, 52 62" fill="none" stroke="rgba(251,191,36,0.55)" stroke-width="3" />
+              <path d="M 0 180 L 52 180" fill="none" stroke="rgba(56,189,248,0.55)" stroke-width="3" />
+              <path d="M 0 180 C 26 180, 26 298, 52 298" fill="none" stroke="rgba(52,211,153,0.55)" stroke-width="3" />
+              <circle id="s4-pulse-1" cx="0" cy="180" r="5" fill="#fbbf24" />
+              <circle id="s4-pulse-2" cx="0" cy="180" r="5" fill="#38bdf8" />
+              <circle id="s4-pulse-3" cx="0" cy="180" r="5" fill="#34d399" />
+            </svg>
+          </div>
+
+          <!-- Center: 3 parallel lanes -->
+          <div class="s4-lanes">
+            <div class="card card-amber s4-lane" id="s4-lane-1">
+              <div class="s4-lane-top">
+                <span class="s4-lane-title">L1 Exact Triggers</span>
+                <span class="badge badge-amber">SCORE 1.0</span>
+              </div>
+              <div class="s4-lane-desc">
+                Reads frontmatter <span class="mono">triggers</span> / <span class="mono">aliases</span> / skill names; ASCII word boundaries + CJK substrings.
+              </div>
+            </div>
+
+            <div class="card card-cyan s4-lane" id="s4-lane-2">
+              <div class="s4-lane-top">
+                <span class="s4-lane-title">L2 BM25 Lexical</span>
+                <span class="badge badge-cyan">k1=1.2 · b=0.75</span>
+              </div>
+              <div class="s4-lane-desc">
+                IDF coverage × BM25 saturation over the cleaned joined query to prevent dilution.
+              </div>
+            </div>
+
+            <div class="card card-emerald s4-lane" id="s4-lane-3">
+              <div class="s4-lane-top">
+                <span class="s4-lane-title">Offline Semantic</span>
+                <span class="badge badge-emerald">cos ≥ 0.60 · Δ ≥ 0.05</span>
+              </div>
+              <div class="s4-lane-desc">
+                <span class="mono" style="font-size: 14px;">blink-multilingual-64M-int8</span>; clause top-1 must clear threshold and lead runner-up by 0.05.
+              </div>
+            </div>
+          </div>
+
+          <!-- Connector 2 -->
+          <div class="s4-connector">
+            <svg viewBox="0 0 52 360" style="width: 52px; height: 360px;">
+              <path d="M 0 62 C 26 62, 26 180, 52 180" fill="none" stroke="rgba(251,191,36,0.55)" stroke-width="3" />
+              <path d="M 0 180 L 52 180" fill="none" stroke="rgba(56,189,248,0.55)" stroke-width="3" />
+              <path d="M 0 298 C 26 298, 26 180, 52 180" fill="none" stroke="rgba(52,211,153,0.55)" stroke-width="3" />
+            </svg>
+          </div>
+
+          <!-- Right: Availability Update output -->
+          <div class="card card-emerald s4-output-card" id="s4-output" data-beat="push">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+              <span style="font-size: 21px; font-weight: 700; color: var(--text-primary);">Auto Push (Hidden Custom Msg)</span>
+              <span class="badge badge-emerald">AUTO PUSH</span>
+            </div>
+            <div class="code-block" style="font-size: 15.5px; line-height: 1.5; padding: 16px 18px;"><span class="xml-tag-green">&lt;system-availability-update&gt;</span>
+<span class="xml-dim">The following skills match the current</span>
+<span class="xml-dim">message; use the read tool to load...</span>
+  <span class="xml-tag-green">&lt;skill&gt;</span>
+    <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">api-design</span><span class="xml-tag-green">&lt;/name&gt;</span>
+    <span class="xml-tag-green">&lt;description&gt;</span><span class="xml-val">Design versioned REST &amp;</span>
+      <span class="xml-val">GraphQL API contracts...</span><span class="xml-tag-green">&lt;/description&gt;</span>
+    <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">.../api-design/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
+  <span class="xml-tag-green">&lt;/skill&gt;</span>
+  <span class="xml-tag-green">&lt;skill&gt;</span>
+    <span class="xml-tag-green">&lt;name&gt;</span><span class="xml-val">omega</span><span class="xml-tag-green">&lt;/name&gt;</span> <span class="xml-dim">&lt;!-- semantic hit --&gt;</span>
+    <span class="xml-tag-green">&lt;location&gt;</span><span class="xml-dim">.../omega/SKILL.md</span><span class="xml-tag-green">&lt;/location&gt;</span>
+  <span class="xml-tag-green">&lt;/skill&gt;</span>
+<span class="xml-tag-green">&lt;/system-availability-update&gt;</span></div>
+            <div class="s4-dedupe-row">
+              <span class="badge badge-cyan">updateFullSkillCount: 3</span>
+              <span class="badge badge-slate">Session Projection Dedupe</span>
+              <span class="badge badge-emerald">Name-Only Upgrades Later</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Companion active lookup bar -->
+        <section class="card s4-companion" id="s4-companion">
+          <div style="display: flex; align-items: center; gap: 16px;">
+            <span class="badge badge-cyan">DUAL PATH</span>
+            <span style="font-size: 20px; color: var(--text-primary); font-weight: 600;">
+              Model can also query on demand and load SKILL.md via <span class="mono" style="color: var(--emerald);">read</span>
+            </span>
+          </div>
+          <div class="s4-tool-call">skills_search { "query": "convert spreadsheet to csv" }</div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s4-header", { opacity: 0, y: 18 });
+      gsap.set("#s4-prompt", { opacity: 0, x: -28 });
+      gsap.set(".s4-connector", { opacity: 0 });
+      gsap.set(["#s4-lane-1", "#s4-lane-2", "#s4-lane-3"], { opacity: 0, y: 20 });
+      gsap.set("#s4-output", { opacity: 0, x: 32, scale: 0.96 });
+      gsap.set("#s4-companion", { opacity: 0, y: 22 });
+      gsap.set(["#s4-pulse-1", "#s4-pulse-2", "#s4-pulse-3"], { opacity: 0 });
+
+      tl.to("#s4-header", { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 0.15);
+      tl.to("#s4-prompt", { opacity: 1, x: 0, duration: 0.5, ease: "power3.out" }, 0.45);
+      tl.to(".s4-connector", { opacity: 1, duration: 0.45, ease: "power2.out" }, 0.72);
+
+      // Parallel lanes stagger
+      tl.to("#s4-lane-1", { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.85);
+      tl.to("#s4-lane-2", { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 1.65);
+      tl.to("#s4-lane-3", { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 2.45);
+
+      // Pulse dots traveling inside connector viewBox (6..46)
+      tl.fromTo(
+        "#s4-pulse-1",
+        { opacity: 1, x: 6, y: 0 },
+        { opacity: 0, x: 44, y: -112, duration: 0.65, ease: "power2.inOut" },
+        2.95
+      );
+      tl.fromTo(
+        "#s4-pulse-2",
+        { opacity: 1, x: 6, y: 0 },
+        { opacity: 0, x: 44, y: 0, duration: 0.65, ease: "power2.inOut" },
+        3.15
+      );
+      tl.fromTo(
+        "#s4-pulse-3",
+        { opacity: 1, x: 6, y: 0 },
+        { opacity: 0, x: 44, y: 112, duration: 0.65, ease: "power2.inOut" },
+        3.35
+      );
+
+      // Beat 2: Availability update output (6.2s local == 38.2s global)
+      tl.to("#s4-output", { opacity: 1, x: 0, scale: 1, duration: 0.6, ease: "power3.out" }, 6.1);
+      tl.to("#s4-companion", { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 7.0);
+
+      // Repeat gentle lane pulse so timeline stays lively through 13s
+      tl.to("#s4-lane-1", { x: 4, duration: 1.0, ease: "sine.inOut" }, 8.8);
+      tl.to("#s4-lane-1", { x: 0, duration: 1.0, ease: "sine.inOut" }, 9.8);
+      tl.to("#s4-lane-3", { x: 4, duration: 1.0, ease: "sine.inOut" }, 9.5);
+      tl.to("#s4-lane-3", { x: 0, duration: 1.0, ease: "sine.inOut" }, 10.5);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["s04-pipeline"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

@@ -28,7 +28,7 @@ validation. There is no network access at runtime.
 ## Install
 
 The main package declares this package in `optionalDependencies` pinned to the
-exact version `0.1.0`, so a normal install of `pi-skills-defer` fetches it when
+exact version `0.1.0-alpha`, so a normal install of `pi-skills-defer` fetches it when
 registry installation of optional dependencies is enabled. If you prefer
 lexical-only operation, set `semanticEnabled: false` in `pi-skills-defer`'s
 `config.json` (or omit optional dependencies during install). Install it
