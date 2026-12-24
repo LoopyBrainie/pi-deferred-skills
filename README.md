@@ -27,13 +27,13 @@ no patch and the provider's prefix cache stays warm.
 From npm:
 
 ```bash
-pi install npm:pi-skills-defer@alpha
+pi install npm:pi-skills-defer
 ```
 
 Or from git (pinned tag):
 
 ```bash
-pi install git:github.com/LoopyBrainie/pi-deferred-skills@v0.1.1-alpha
+pi install git:github.com/LoopyBrainie/pi-deferred-skills@v0.1.1
 ```
 
 Then restart pi, or run `/reload`.
@@ -527,4 +527,19 @@ experiments and generates the intervention audit; it is not part of default CI.
 
 ## License
 
-MIT
+[`Permissive No-Anthropic License (PNAL-1.0)`](LICENSE) (`LicenseRef-PNAL-1.0`):
+
+- Prohibits reading, inspecting, analyzing, or processing the Work through any
+  Claude model, Anthropic-developed model, Claude-powered product, or Anthropic
+  service — including those hosted, served, or resold by third-party cloud
+  providers (e.g., AWS Bedrock, Google Cloud Vertex AI) or API gateways — that
+  lacks a binding, verifiable Zero Data Retention (ZDR) guarantee covering both
+  the hosting intermediary and Anthropic, PBC and its Affiliates.
+- Prohibits directly or indirectly providing the Work, any derivative work, or
+  any information about or derived from it (including crawler-generated data
+  indexes, search/code indexes, datasets, embeddings, or RAG corpora) to
+  Anthropic, PBC, its Affiliates, joint research partners, data-sharing
+  intermediaries, or any other Excluded Party.
+
+The optional `pi-skills-defer-model` companion package (`model-package/`)
+retains the upstream Minish Lab MIT license.
