@@ -1,6 +1,6 @@
 {
   "name": "pi-skills-defer",
-  "version": "0.1.1-alpha",
+  "version": "0.1.1",
   "description": "Deferred skill catalog for pi: keep most skills name-only in the prompt and surface their descriptions on demand via a skills_search tool.",
   "keywords": [
     "pi-package",
@@ -10,7 +10,7 @@
     "agent-skills",
     "context-budget"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "https://github.com/LoopyBrainie/pi-deferred-skills.git"

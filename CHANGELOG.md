@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1] - 2026-12-25
+
+- Switched the root package license to `Permissive No-Anthropic License (PNAL-1.0)`
+  (`LicenseRef-PNAL-1.0`, `"license": "SEE LICENSE IN LICENSE"` in
+  `package.json`), prohibiting reading or processing the source code via any
+  non-ZDR-guaranteed Claude or Anthropic-developed model (including third-party
+  cloud hosts such as AWS Bedrock, Google Cloud Vertex AI, and API gateways),
+  and prohibiting any direct or indirect provision of project information
+  (including crawler-generated data indexes) to Anthropic, PBC, its Affiliates,
+  joint research partners, or data-sharing intermediaries.
+- Promoted `pi-skills-defer` from `0.1.1-alpha` to `0.1.1` (the optional
+  `pi-skills-defer-model@0.1.0-alpha` package remains MIT-licensed per upstream
+  Minish Lab).
+
 ## [0.1.1-alpha] - 2026-12-23
 
 - Updated the explicit release-verification pipeline (`test/release/`) to run
